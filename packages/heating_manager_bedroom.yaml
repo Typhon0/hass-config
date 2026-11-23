@@ -54,13 +54,22 @@ input_number:
     initial: 17
 
   heating_salon_away:
-    name: Chauffage Salon Absence
+    name: Chauffage Salon Absence Prolongée (>4h)
     min: 10
     max: 24
     step: 0.5
     unit_of_measurement: "°C"
     mode: box
     initial: 16
+
+  heating_salon_away_short:
+    name: Chauffage Salon Sortie Courte (<4h)
+    min: 15
+    max: 22
+    step: 0.5
+    unit_of_measurement: "°C"
+    mode: box
+    initial: 18.0
 
   hot_water_boost_restore_temp:
     name: Hot Water Boost Restore Temp
@@ -71,9 +80,35 @@ input_number:
     mode: box
     initial: 50
 
+input_boolean:
+  chauffage_mode_absence_forcee:
+    name: "Absence Prolongée Forcée (Week-end / Vacances)"
+    icon: mdi:bag-suitcase
+    initial: off
+
+  ecs_coupure_weekend_absent:
+    name: "Économie ECS Week-end Absent"
+    icon: mdi:water-boiler-off
+    initial: on
+
+  ecs_rattrapage_legionelle:
+    name: "Rattrapage Cycle Anti-Légionelle ECS"
+    icon: mdi:bacteria-outline
+    initial: off
+
 input_datetime:
   vicare_last_mode_change:
     name: "Dernier changement de mode ViCare"
+    has_date: true
+    has_time: true
+
+  house_empty_since:
+    name: "Maison vide depuis"
+    has_date: true
+    has_time: true
+
+  chauffage_retour_prevu:
+    name: "Heure de retour prévue (Week-end / Vacances)"
     has_date: true
     has_time: true
 
@@ -109,6 +144,19 @@ script:
     alias: Hot Water Boost 1h
     mode: restart
     sequence:
+      # Empêcher le déclenchement pendant la plage habituelle de chauffe ECS (19h - 23h)
+      - choose:
+          - conditions:
+              - condition: time
+                after: "19:00:00"
+                before: "23:00:00"
+            sequence:
+              - action: notify.mobile_app_iphone_de_loic
+                data:
+                  title: "Boost ECS non requis"
+                  message: "Le ballon d'eau chaude est déjà en chauffe programmée (plage habituelle 19h-23h)."
+              - stop: "Plage habituelle ECS active (19h-23h)"
+
       - if:
           - condition: state
             entity_id: timer.hot_water_boost
@@ -158,12 +206,15 @@ automation:
       - platform: state
         entity_id:
           - zone.home
+          - input_boolean.chauffage_mode_absence_forcee
           - schedule.schedule_chauffage_chambre
           - schedule.schedule_chauffage_salon
           - sensor.thermo_1_temperature
           - sensor.thermo_2_temperature
+          - sensor.nilvange_cloud_cover
           - timer.aeration_chambre
           - timer.aeration_salon
+          - binary_sensor.vitrocrossal_300_cu3a_dhw_charging
       - platform: time_pattern
         minutes: "/10"
       - platform: homeassistant
@@ -182,6 +233,8 @@ automation:
     action:
       - variables:
           someone_home: "{{ states('zone.home') | int(0) > 0 }}"
+          absence_forcee: "{{ is_state('input_boolean.chauffage_mode_absence_forcee', 'on') }}"
+          is_away: "{{ (not someone_home) or absence_forcee }}"
           outside_temp: "{{ states('sensor.vitrocrossal_300_cu3a_outside_temperature') | float(0) }}"
           bedroom_temp_ok: "{{ states('sensor.thermo_1_temperature') not in ['unknown', 'unavailable', 'none', ''] }}"
           salon_temp_ok: "{{ states('sensor.thermo_2_temperature') not in ['unknown', 'unavailable', 'none', ''] }}"
@@ -193,16 +246,36 @@ automation:
           vicare_target_current: "{{ state_attr('climate.vitrocrossal_300_cu3a_heating', 'temperature') | float(17) }}"
           thermostat1_target_current: "{{ state_attr('climate.thermostat1', 'temperature') | float(0) }}"
           thermostat1_hvac_current: "{{ states('climate.thermostat1') }}"
-          deadband: 0.5
+          deadband: 0.4
           is_heating_now: "{{ vicare_mode_current == 'forcedNormal' }}"
 
           # --- Frost / Away targets ---
           frost_floor: 8
           bedroom_away_target: "{{ states('input_number.heating_chambre_eco') | float(16) }}"
-          salon_away_target: "{{ states('input_number.heating_salon_away') | float(16) }}"
+
+          # --- Duree d'absence pour configuration a 2 paliers ---
+          empty_since: "{{ states('input_datetime.house_empty_since') }}"
+          away_duration_hours: >-
+            {{
+              ((as_timestamp(now()) - as_timestamp(empty_since)) / 3600)
+              if (not someone_home and empty_since not in ['unknown', 'unavailable', 'none', ''])
+              else 0
+            }}
+
+          # Configuration a 2 paliers pour le salon (murs en pierre de Jaumont a forte inertie) :
+          # - Palier 1 (< 4h, ex: muscu 2-3h, courses) : maintien a 18.5°C pour ne pas refroidir la pierre
+          # - Palier 2 (>= 4h, ex: journee complete, week-end ou absence forcee) : abaissement economique a 16.0°C
+          # Note structurelle : la chambre et le bureau sont dans les combles amenages (sous toiture,
+          # zero mur en pierre, faible inertie) -> la chambre descend directement a 16.0°C des le depart.
+          salon_away_target: >-
+            {% if absence_forcee or away_duration_hours >= 4.0 %}
+              {{ states('input_number.heating_salon_away') | float(16.0) }}
+            {% else %}
+              {{ states('input_number.heating_salon_away_short') | float(18.5) }}
+            {% endif %}
 
           bedroom_target: >-
-            {% if someone_home and bedroom_schedule_on %}
+            {% if (not is_away) and bedroom_schedule_on %}
               {{ states('input_number.heating_chambre_sleep') | float(17) }}
             {% else %}
               {{ states('input_number.heating_chambre_eco') | float(16) }}
@@ -210,10 +283,10 @@ automation:
 
           salon_target: >-
             {% set h = now().hour + (now().minute / 60) %}
-            {% if not someone_home %}
-              {{ states('input_number.heating_salon_away') | float(16) }}
+            {% if is_away %}
+              {{ salon_away_target | float }}
             {% elif salon_schedule_on %}
-              {% if h < 8 %}
+              {% if h < 8 or h >= 21.5 %}
                 {{ states('input_number.heating_salon_night') | float(17) }}
               {% elif h >= 18 %}
                 {{ states('input_number.heating_salon_evening') | float(19) }}
@@ -227,6 +300,8 @@ automation:
           bedroom_cutoff: >-
             {{ (bedroom_target | float) if is_heating_now else ((bedroom_target | float) - deadband) }}
 
+          # Régulation salon sans bridage : chauffer jusqu'à atteindre salon_target
+          # Redémarrer dès que la température chute de plus de deadband (0.3°C)
           salon_cutoff: >-
             {{ (salon_target | float) if is_heating_now else ((salon_target | float) - deadband) }}
 
@@ -253,8 +328,8 @@ automation:
               bedroom_temp_ok
               and (not aeration_chambre_active)
               and (
-                (someone_home and bedroom_temp < (bedroom_cutoff | float))
-                or (not someone_home and bedroom_temp < (bedroom_away_cutoff | float))
+                ((not is_away) and bedroom_temp < (bedroom_cutoff | float))
+                or (is_away and bedroom_temp < (bedroom_away_cutoff | float))
                 or bedroom_temp < frost_floor
               )
             }}
@@ -264,19 +339,42 @@ automation:
               salon_temp_ok
               and (not aeration_salon_active)
               and (
-                (someone_home and salon_temp < (salon_cutoff | float))
-                or (not someone_home and salon_temp < (salon_away_cutoff | float))
+                ((not is_away) and (salon_temp < (salon_cutoff | float)))
+                or (is_away and salon_temp < (salon_away_cutoff | float))
                 or salon_temp < frost_floor
               )
             }}
 
           any_room_needs_heat: "{{ bedroom_needs_heat or salon_needs_heat }}"
           desired_vicare_mode: "{{ 'forcedNormal' if any_room_needs_heat else 'dhw' }}"
+
+          # --- Dissipation douce post-charge ECS (priorité circulateur sans allumer brûleur) ---
+          seconds_since_dhw_charge: >-
+            {% set last_dhw = states.binary_sensor.vitrocrossal_300_cu3a_dhw_charging.last_changed %}
+            {{ (as_timestamp(now()) - as_timestamp(last_dhw)) if last_dhw is defined else 9999 }}
+          is_dhw_charging: "{{ is_state('binary_sensor.vitrocrossal_300_cu3a_dhw_charging', 'on') }}"
+          post_ecs_hot: >-
+            {{
+              (not is_dhw_charging)
+              and (seconds_since_dhw_charge | float(9999) < 900)
+              and ((states('sensor.vitrocrossal_300_cu3a_supply_temperature') | float(0)) > 50)
+            }}
+
           vicare_target_desired: >-
-            {% if not someone_home %}
-              {{ states('input_number.heating_salon_away') | float(16) }}
-            {% elif any_room_needs_heat %}
-              {{ [bedroom_target | float, salon_target | float] | max }}
+            {% if any_room_needs_heat %}
+              {% set base_max = [bedroom_target | float, salon_target | float] | max %}
+              {% set h = now().hour + (now().minute / 60) %}
+              {# Maintien de l impulsion a 21.0°C pendant tout le cycle actif jusqu a cible - 0.1°C pour eviter toute chute d eau a mi-cycle et absorber les 4.5 kW sans court-cycle (sauf si eau deja chaude post-ECS) #}
+              {% if salon_needs_heat and (salon_temp < ((salon_target | float) - 0.1)) and not post_ecs_hot and (is_heating_now or ((salon_target | float) - salon_temp >= 0.4)) %}
+                {{ [base_max + 2.0, 21.0] | min }}
+              {# Relance matinale (08h00 - 09h00) : impulsion légère de +1.0°C max (plafonné à 20.0°C) #}
+              {% elif 8.0 <= h < 9.0 and salon_needs_heat and not post_ecs_hot %}
+                {{ [base_max + 1.0, 20.0] | min }}
+              {% else %}
+                {{ [base_max, 19.0] | max }}
+              {% endif %}
+            {% elif is_away %}
+              {{ salon_away_target | round(0) | int }}
             {% else %}
               {{ states('input_number.heating_salon_night') | float(17) }}
             {% endif %}
@@ -287,21 +385,40 @@ automation:
               if last_vicare_change not in ['unknown', 'unavailable', 'none', '']
               else 9999
             }}
+
           can_change_vicare_mode: >-
-            {% if not someone_home %}
+            {% if is_away %}
               true
             {% elif is_heating_now and desired_vicare_mode == 'dhw' %}
               {# Pour couper le chauffage, attendre au moins 15 min (900s) de chauffe continue #}
               {{ seconds_since_change | float(9999) >= 900 }}
             {% else %}
-              {# Pour demarrer le chauffage apres un arret, attendre au moins 10 min (600s) anti-rebond #}
-              {{ seconds_since_change | float(9999) >= 600 }}
+              {# Veille passive anti-rebond en dhw : 45 min le jour (08h-00h) pour l inertie pierre, 25 min la nuit (00h-08h) pour preserver les combles #}
+              {% set min_off = 1500 if (now().hour < 8) else 2700 %}
+              {{ seconds_since_change | float(9999) >= min_off }}
             {% endif %}
 
-          # Consigne TRV : debridee (+2°C) en demande pour garder le clapet 100% ouvert et eviter la surchauffe chaudier
+          # Consigne TRV chambre :
+          # 1. En demande chambre : débridée (+2°C) pour garder le clapet 100% ouvert
+          # 2. Urgence Anti-Court-Cycle (journée 08h-21h30) : clapet forcé ouvert à 19.5°C
+          #    tant que la chambre n'a pas atteint son plafond de confort (18.5°C)
+          # 3. Préventif Puits Thermique (journée 08h-21h30 si salon en chauffe) : 19.0°C
+          #    pour garantir le débit minimum (4 kW) sans fermer à 17.8°C
+          # 4. Nuit (21h30-08h) ou chambre tempérée : consigne normale (16.0°C éco ou 17.0°C sommeil)
+          starts_last_hour: "{{ states('sensor.vitrocrossal_allumages_derniere_heure') | int(0) }}"
+          short_cycle_detected: >-
+            {{
+              (starts_last_hour | int(0) >= 5)
+              or is_state('sensor.vitrocrossal_statut_cycle', '🔴 Court-cycle détecté')
+            }}
           thermostat1_target_desired: >-
+            {% set h = now().hour + (now().minute / 60) %}
             {% if bedroom_needs_heat %}
               {{ (bedroom_target | float) + 2.0 }}
+            {% elif is_heating_now and short_cycle_detected and (8.0 <= h < 21.5) and (bedroom_temp < 18.5) %}
+              19.5
+            {% elif (is_heating_now or (desired_vicare_mode == 'forcedNormal' and can_change_vicare_mode)) and salon_needs_heat and (8.0 <= h < 21.5) and (bedroom_temp < 18.5) and not is_away %}
+              19.0
             {% else %}
               {{ bedroom_target | float }}
             {% endif %}
@@ -420,6 +537,130 @@ automation:
             data:
               value: "{{ vicare_target_desired | round(0) | int }}"
 
+  # ===========================================================================
+  # SUIVI DE PRÉSENCE & ENREGISTREMENT HEURE D'ABSENCE
+  # ===========================================================================
+  - alias: "Chauffage - Enregistrement Heure Depart"
+    id: chauffage_enregistrement_heure_depart
+    mode: restart
+    trigger:
+      - platform: numeric_state
+        entity_id: zone.home
+        below: 1
+    action:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.house_empty_since
+        data:
+          timestamp: "{{ now().timestamp() }}"
+
+  - alias: "Chauffage - Enregistrement Heure Retour"
+    id: chauffage_enregistrement_heure_retour
+    mode: restart
+    trigger:
+      - platform: numeric_state
+        entity_id: zone.home
+        above: 0
+    action:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.house_empty_since
+        data:
+          datetime: "2000-01-01 00:00:00"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.chauffage_mode_absence_forcee
+
+  - alias: "Chauffage - Activation Absence Prolongée Forcée"
+    id: chauffage_activation_absence_prolongee_forcee
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: input_boolean.chauffage_mode_absence_forcee
+        to: "on"
+    action:
+      - action: water_heater.set_temperature
+        target:
+          entity_id: water_heater.vitrocrossal_300_cu3a_domestic_hot_water
+        data:
+          temperature: 10
+      - action: number.set_value
+        target:
+          entity_id: number.vitrocrossal_300_cu3a_dhw_temperature
+        data:
+          value: 10
+      - action: notify.mobile_app_iphone_de_loic
+        data:
+          title: "✈️ Mode Absence Prolongée Activé"
+          message: >-
+            Consignes abaissées à 16.0°C (Salon & Chambre). Chauffe eau chaude (ECS) suspendue.
+            {% set ret = states('input_datetime.chauffage_retour_prevu') %}
+            {% if ret not in ['unknown', 'unavailable', 'none', ''] and as_timestamp(ret) > as_timestamp(now()) %}
+            Préchauffage automatique 3h avant votre retour prévu le {{ as_timestamp(ret) | timestamp_custom('%d/%m à %H:%M') }}.
+            {% else %}
+            Désactivation automatique dès votre retour au domicile.
+            {% endif %}
+
+  - alias: "Chauffage - Fin Absence Prolongée Forcée"
+    id: chauffage_fin_absence_prolongee_forcee
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: input_boolean.chauffage_mode_absence_forcee
+        to: "off"
+    action:
+      - choose:
+          - conditions:
+              - condition: time
+                after: "19:00:00"
+                before: "23:00:00"
+            sequence:
+              - action: water_heater.set_temperature
+                target:
+                  entity_id: water_heater.vitrocrossal_300_cu3a_domestic_hot_water
+                data:
+                  temperature: 50
+              - action: number.set_value
+                target:
+                  entity_id: number.vitrocrossal_300_cu3a_dhw_temperature
+                data:
+                  value: 50
+      - action: notify.mobile_app_iphone_de_loic
+        data:
+          title: "🏠 Fin du Mode Absence Prolongée"
+          message: >-
+            Reprise de la régulation de confort. Consignes salon et chambre rétablies selon le planning et cycle ECS réactivé (19h-23h).
+
+  - alias: "Chauffage - Préchauffage Anticipé Avant Retour"
+    id: chauffage_prechauffage_anticipe_avant_retour
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/5"
+    condition:
+      - condition: state
+        entity_id: input_boolean.chauffage_mode_absence_forcee
+        state: "on"
+      - condition: template
+        value_template: >-
+          {% set retour = states('input_datetime.chauffage_retour_prevu') %}
+          {% if retour not in ['unknown', 'unavailable', 'none', ''] %}
+            {% set diff_sec = as_timestamp(retour) - as_timestamp(now()) %}
+            {{ diff_sec <= 10800 and diff_sec > 0 }}
+          {% else %}
+            false
+          {% endif %}
+    action:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.chauffage_mode_absence_forcee
+      - action: notify.mobile_app_iphone_de_loic
+        data:
+          title: "🔥 Préchauffage Anticipé Lancé"
+          message: >-
+            Préchauffage lancé 3h avant votre retour prévu ({{ as_timestamp(states('input_datetime.chauffage_retour_prevu')) | timestamp_custom('%d/%m à %H:%M') }}).
+            Chauffage et planning rétablis pour réchauffer les murs en pierre de Jaumont.
+
   - alias: Hot Water Boost End
     id: hot_water_boost_end
     mode: single
@@ -437,8 +678,12 @@ automation:
     action:
       - variables:
           restore_temp: >-
-            {% set h = now().hour %}
-            {{ 50 if (19 <= h < 23) else 10 }}
+            {% if is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+              10
+            {% else %}
+              {% set h = now().hour %}
+              {{ 50 if (19 <= h < 23) else 10 }}
+            {% endif %}
 
       - action: water_heater.set_temperature
         target:
@@ -484,10 +729,13 @@ automation:
         at: "20:30:00"
         id: end_legionella
     condition:
-      # Uniquement le dimanche
+      # Uniquement le dimanche et hors absence prolongée
       - condition: time
         weekday:
           - sun
+      - condition: state
+        entity_id: input_boolean.chauffage_mode_absence_forcee
+        state: "off"
     action:
       - choose:
           - conditions:
@@ -534,13 +782,64 @@ automation:
     trigger:
       - platform: time
         at: "19:00:00"
+    condition:
+      - condition: state
+        entity_id: input_boolean.chauffage_mode_absence_forcee
+        state: "off"
     action:
+      - variables:
+          someone_home: "{{ states('zone.home') | int(0) > 0 }}"
+          empty_since: "{{ states('input_datetime.house_empty_since') }}"
+          away_hours: >-
+            {{
+              ((as_timestamp(now()) - as_timestamp(empty_since)) / 3600)
+              if (not someone_home and empty_since not in ['unknown', 'unavailable', 'none', ''])
+              else 0
+            }}
+          is_weekend: "{{ now().weekday() in [4, 5, 6] }}"
+          retour_prevu: "{{ states('input_datetime.chauffage_retour_prevu') }}"
+          retour_imminent: >-
+            {{
+              retour_prevu not in ['unknown', 'unavailable', 'none', '']
+              and 0 < (as_timestamp(retour_prevu) - as_timestamp(now())) < 18000
+            }}
+          skip_ecs_weekend: >-
+            {{
+              is_state('input_boolean.ecs_coupure_weekend_absent', 'on')
+              and (not someone_home)
+              and (away_hours | float(0) >= 4.0)
+              and is_weekend
+              and not retour_imminent
+            }}
+          do_legionella: >-
+            {{
+              now().weekday() == 6
+              or is_state('input_boolean.ecs_rattrapage_legionelle', 'on')
+            }}
       - choose:
-          # Le dimanche, le cycle anti-légionelle prend le relais à 60°C
+          # 1. Absence prolongée constatée le week-end : saut de la chauffe
           - conditions:
-              - condition: time
-                weekday:
-                  - sun
+              - condition: template
+                value_template: "{{ skip_ecs_weekend }}"
+            sequence:
+              # Si on saute le dimanche soir, marquer le rattrapage anti-légionelle pour le prochain allumage
+              - if:
+                  - condition: time
+                    weekday:
+                      - sun
+                then:
+                  - action: input_boolean.turn_on
+                    target:
+                      entity_id: input_boolean.ecs_rattrapage_legionelle
+              - action: notify.mobile_app_iphone_de_loic
+                data:
+                  title: "🌱 Économie ECS Week-end Absent"
+                  message: "Maison vide depuis plus de 4h ce week-end. Chauffe ECS de 19h suspendue pour économiser le gaz. Réactivation automatique dès votre retour !"
+
+          # 2. Cycle anti-légionelle (dimanche soir ou rattrapage actif)
+          - conditions:
+              - condition: template
+                value_template: "{{ do_legionella }}"
             sequence:
               - action: water_heater.set_temperature
                 target:
@@ -552,6 +851,9 @@ automation:
                   entity_id: number.vitrocrossal_300_cu3a_dhw_temperature
                 data:
                   value: 60
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.ecs_rattrapage_legionelle
         default:
           - action: water_heater.set_temperature
             target:
@@ -564,12 +866,144 @@ automation:
             data:
               value: 50
 
+  - alias: "ECS - Rétablissement au Retour Domicile"
+    id: ecs_retablissement_au_retour_domicile
+    mode: single
+    trigger:
+      - platform: numeric_state
+        entity_id: zone.home
+        above: 0
+    condition:
+      - condition: state
+        entity_id: input_boolean.chauffage_mode_absence_forcee
+        state: "off"
+      - condition: numeric_state
+        entity_id: sensor.vitrocrossal_300_cu3a_dhw_storage_temperature
+        below: 45
+    action:
+      - variables:
+          h: "{{ now().hour + (now().minute / 60) }}"
+          is_normal_evening: "{{ 19.0 <= h < 22.25 }}"
+          is_late_or_night: "{{ h >= 22.25 or h < 6.5 }}"
+          rattrapage_legionelle: "{{ is_state('input_boolean.ecs_rattrapage_legionelle', 'on') }}"
+          target_temp: "{{ 60 if rattrapage_legionelle else 50 }}"
+
+      - choose:
+          # A. Retour soirée normale (19h00 - 22h15) : chauffe normale jusqu'à 23h00
+          - conditions:
+              - condition: template
+                value_template: "{{ is_normal_evening }}"
+            sequence:
+              - action: water_heater.set_temperature
+                target:
+                  entity_id: water_heater.vitrocrossal_300_cu3a_domestic_hot_water
+                data:
+                  temperature: "{{ target_temp }}"
+              - action: number.set_value
+                target:
+                  entity_id: number.vitrocrossal_300_cu3a_dhw_temperature
+                data:
+                  value: "{{ target_temp }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ rattrapage_legionelle }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: input_boolean.ecs_rattrapage_legionelle
+              - action: notify.mobile_app_iphone_de_loic
+                data:
+                  title: "🚿 Chauffe ECS Réactivée au Retour"
+                  message: "Bon retour ! Chauffe du ballon à {{ target_temp }}°C relancée pour la soirée."
+
+          # B. Retour tardif ou nocturne (22h15 - 06h30) : recharge de rattrapage garantie de 45 min
+          - conditions:
+              - condition: template
+                value_template: "{{ is_late_or_night }}"
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.hot_water_boost
+                data:
+                  duration: "00:45:00"
+              - action: water_heater.set_temperature
+                target:
+                  entity_id: water_heater.vitrocrossal_300_cu3a_domestic_hot_water
+                data:
+                  temperature: "{{ target_temp }}"
+              - action: number.set_value
+                target:
+                  entity_id: number.vitrocrossal_300_cu3a_dhw_temperature
+                data:
+                  value: "{{ target_temp }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ rattrapage_legionelle }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: input_boolean.ecs_rattrapage_legionelle
+              - action: notify.mobile_app_iphone_de_loic
+                data:
+                  title: "🚿 Recharge ECS Nocturne (Retour Tardif)"
+                  message: >-
+                    Bon retour ! Ballon à {{ states('sensor.vitrocrossal_300_cu3a_dhw_storage_temperature') }}°C.
+                    Recharge de rattrapage garantie de 45 min lancée (cible {{ target_temp }}°C) pour assurer vos douches.
+
+  - alias: "ECS - Rattrapage Matinal de Secours"
+    id: ecs_rattrapage_matinal_secours
+    mode: single
+    trigger:
+      - platform: time
+        at: "06:00:00"
+    condition:
+      - condition: template
+        value_template: "{{ states('zone.home') | int(0) > 0 }}"
+      - condition: state
+        entity_id: input_boolean.chauffage_mode_absence_forcee
+        state: "off"
+      - condition: numeric_state
+        entity_id: sensor.vitrocrossal_300_cu3a_dhw_storage_temperature
+        below: 42
+    action:
+      - action: timer.start
+        target:
+          entity_id: timer.hot_water_boost
+        data:
+          duration: "00:45:00"
+      - action: water_heater.set_temperature
+        target:
+          entity_id: water_heater.vitrocrossal_300_cu3a_domestic_hot_water
+        data:
+          temperature: 50
+      - action: number.set_value
+        target:
+          entity_id: number.vitrocrossal_300_cu3a_dhw_temperature
+        data:
+          value: 50
+      - action: notify.mobile_app_iphone_de_loic
+        data:
+          title: "🚿 Rattrapage Matinal ECS (Secours)"
+          message: >-
+            Ballon sous 42°C ce matin ({{ states('sensor.vitrocrossal_300_cu3a_dhw_storage_temperature') }}°C).
+            Recharge de secours de 45 min lancée pour garantir l'eau chaude de vos douches !
+
   - alias: "ECS - Extinction Plage Nuit & Jour 23h"
     id: ecs_extinction_plage_nuit_jour_23h
     mode: single
     trigger:
       - platform: time
         at: "23:00:00"
+    condition:
+      # Ne pas couper si un boost ou une recharge de rattrapage est en cours
+      - condition: state
+        entity_id: timer.hot_water_boost
+        state: "idle"
+      # Ne pas couper si une relance a eu lieu depuis moins de 45 min (2700s)
+      - condition: template
+        value_template: >-
+          {% set last_on = states.number.vitrocrossal_300_cu3a_dhw_temperature.last_changed %}
+          {{ (as_timestamp(now()) - as_timestamp(last_on)) >= 2700 if last_on is defined else true }}
     action:
       - action: water_heater.set_temperature
         target:
@@ -594,6 +1028,9 @@ automation:
               - condition: time
                 after: "19:00:00"
                 before: "23:00:00"
+              - condition: state
+                entity_id: input_boolean.chauffage_mode_absence_forcee
+                state: "off"
             sequence:
               - action: water_heater.set_temperature
                 target:
@@ -684,6 +1121,45 @@ automation:
           title: "Aeration detectee (Salon)"
           message: "Chute de temperature detectee dans le salon. Chauffage suspendu pour 15 minutes."
 
+  - alias: "Alerte Batterie et Anomalie Vanne Chambre"
+    id: alerte_batterie_anomalie_vanne_chambre
+    mode: single
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.thermostat1_battery
+        below: 20
+      - platform: state
+        entity_id: binary_sensor.thermostat1_valve_alarm
+        to: "on"
+      - platform: state
+        entity_id: binary_sensor.thermostat1_calibrated
+        to: "off"
+        for:
+          minutes: 15
+      - platform: time
+        at: "10:00:00"
+    condition:
+      - condition: or
+        conditions:
+          - condition: numeric_state
+            entity_id: sensor.thermostat1_battery
+            below: 20
+          - condition: state
+            entity_id: binary_sensor.thermostat1_valve_alarm
+            state: "on"
+          - condition: state
+            entity_id: binary_sensor.thermostat1_calibrated
+            state: "off"
+    action:
+      - action: notify.mobile_app_iphone_de_loic
+        data:
+          title: "🪫 Alerte Vanne Chambre (Thermostat1)"
+          message: >-
+            Attention : {% if (states('sensor.thermostat1_battery') | int(100)) < 20 %}Piles faibles ({{ states('sensor.thermostat1_battery') }}%). {% endif %}
+            {% if is_state('binary_sensor.thermostat1_calibrated', 'off') %}Perte de calibration / vanne non fonctionnelle. {% endif %}
+            {% if is_state('binary_sensor.thermostat1_valve_alarm', 'on') %}Alarme clapet/moteur détectée. {% endif %}
+            Le radiateur risque de rester bloqué et de ne pas chauffer la chambre !
+
 template:
   - sensor:
       - name: Chauffage Statut
@@ -743,20 +1219,27 @@ template:
         unit_of_measurement: "°C"
         state: >-
           {% set someone_home = states('zone.home') | int(0) > 0 %}
+          {% set absence_forcee = is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+          {% set empty_since = states('input_datetime.house_empty_since') %}
+          {% set away_duration_hours = ((as_timestamp(now()) - as_timestamp(empty_since)) / 3600) if (not someone_home and empty_since not in ['unknown', 'unavailable', 'none', '']) else 0 %}
           {% set salon_schedule_on = is_state('schedule.schedule_chauffage_salon', 'on') %}
           {% set h = now().hour + (now().minute / 60) %}
-          {% if not someone_home %}
-            {{ states('input_number.heating_salon_away') | float(16) }}
-          {% elif salon_schedule_on %}
-            {% if h < 8 %}
-              {{ states('input_number.heating_salon_night') | float(17) }}
-            {% elif h >= 18 %}
-              {{ states('input_number.heating_salon_evening') | float(19) }}
+          {% if absence_forcee or not someone_home %}
+            {% if not absence_forcee and away_duration_hours < 4.0 %}
+              {{ states('input_number.heating_salon_away_short') | float(18.0) }}
             {% else %}
-              {{ states('input_number.heating_salon_day') | float(19) }}
+              {{ states('input_number.heating_salon_away') | float(16.0) }}
+            {% endif %}
+          {% elif salon_schedule_on %}
+            {% if h < 8 or h >= 21.5 %}
+              {{ states('input_number.heating_salon_night') | float(17.0) }}
+            {% elif h >= 18 %}
+              {{ states('input_number.heating_salon_evening') | float(19.0) }}
+            {% else %}
+              {{ states('input_number.heating_salon_day') | float(19.0) }}
             {% endif %}
           {% else %}
-            {{ states('input_number.heating_salon_night') | float(17) }}
+            {{ states('input_number.heating_salon_night') | float(17.0) }}
           {% endif %}
 
       - name: "Consigne Chauffage Chambre"
@@ -764,8 +1247,9 @@ template:
         unit_of_measurement: "°C"
         state: >-
           {% set someone_home = states('zone.home') | int(0) > 0 %}
+          {% set absence_forcee = is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
           {% set bedroom_schedule_on = is_state('schedule.schedule_chauffage_chambre', 'on') %}
-          {% if someone_home and bedroom_schedule_on %}
+          {% if someone_home and not absence_forcee and bedroom_schedule_on %}
             {{ states('input_number.heating_chambre_sleep') | float(17) }}
           {% else %}
             {{ states('input_number.heating_chambre_eco') | float(16) }}

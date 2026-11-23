@@ -26,6 +26,7 @@ Indispensable pour l'administration et le développement :
 ## Documentation Métier & Références
 
 - [`DOCUMENTATION_CHAUFFAGE.md`](file:///root/config/DOCUMENTATION_CHAUFFAGE.md) : Guide de référence exhaustif du chauffage (chaudière Viessmann Vitrocrossal 300, loi d'eau 1.1, régulation, hystérésis, débridage TRV, ECS 19h-23h, anti-légionelle et télémétrie).
+- **Particularité matérielle ECS :** Aucun réseau de bouclage sanitaire (recirculation) n'est installé dans la maison. L'entité `binary_sensor.vitrocrossal_300_cu3a_dhw_circulation_pump` commute un relais interne Vitotronic non raccordé (à vide) et **doit être totalement ignorée** dans tous les diagnostics thermiques et analyses de consommation.
 
 ## Bonnes pratiques pour l'agent
 

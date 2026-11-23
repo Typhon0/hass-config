@@ -137,6 +137,14 @@ browser_mod:
             - entity: media_player.sejour
               name: TV
             - type: section
+              label: Régulation Autonome (Loi d'eau)
+            - entity: sensor.statut_chauffage_global
+              name: Régime Chauffage
+            - entity: sensor.regime_loi_d_eau
+              name: Modulation Loi d'eau
+            - entity: input_boolean.heating_curve_autotuning_enabled
+              name: Auto-Tuning Intelligent
+            - type: section
               label: Chauffage & Planning
             - entity: schedule.schedule_chauffage_salon
               name: Planning Chauffage Salon

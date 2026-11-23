@@ -33,7 +33,8 @@ flowchart TD
 
     subgraph Pièces de la Maison
         Salon["Salon (RDC) : Murs pierre Jaumont 50cm (forte inertie)<br>Radiateurs ouverts + Sonde thermo_2"]
-        Chambre["Chambre (Étage) : Sous toiture isolant mince (zéro inertie)<br>Vanne Zigbee thermostat1 + Sonde thermo_1"]
+        Chambre["Chambre (Combles aménagés) : Zéro mur pierre, sous toiture isolant mince (faible inertie)<br>Vanne Zigbee thermostat1 + Sonde thermo_1"]
+        Bureau["Bureau (Combles aménagés) : Zéro mur pierre, sous toiture (faible inertie)<br>Radiateur Type 22 manuel"]
     end
 
     subgraph Home Assistant Core
@@ -78,41 +79,55 @@ flowchart LR
 - **Inertie thermique colossale :** Avec une épaisseur de 40 à 50 cm, la masse volumique des murs emmagasine une quantité considérable de calories (déphasage de 10 à 14 heures). Le rez-de-chaussée (salon) conserve ainsi une température très stable et amortit fortement les variations extérieures.
 - **Conséquence régulation :** Ne jamais abaisser brutalement la consigne en journée (ex. 12°C ou 14°C). Réchauffer des dizaines de tonnes de pierre froide obligerait la chaudière à tourner à pleine puissance pendant des heures sans condenser. La consigne éco/absence à 16°C est le point d'équilibre parfait.
 
-### B. Toiture sous Combles : Isolant Mince Réflecteur
-- **Composition :** Complexe thermo-réflecteur multicouche sans isolant fibreux épais.
-- **Inertie quasi-nulle :** Bien qu'il réfléchisse le rayonnement infrarouge, l'isolant mince ne possède aucune masse thermique pour stocker la chaleur.
-- **Conséquence directe :** Dès que le chauffage s'arrête, la chambre sous toit perd rapidement sa chaleur par conduction/convection vers l'extérieur. C'est ce contraste thermique physique qui :
-  1. Déclenchait d'anciennes fausses détections d'aération nocturnes (corrigées désormais avec le seuil -1.8°C/6min).
-  2. Justifie que la chambre soit la pièce pilote pour appeler le chauffage la nuit.
+### B. Combles Aménagés (Chambre et Bureau) : Zéro Mur en Pierre, Faible Inertie sous Toiture
+- **Structure physique :** La chambre et le bureau sont tous les deux situés dans les **combles aménagés** à l'étage. **Ces pièces ne dépendent pas des murs en pierre de Jaumont** du rez-de-chaussée : elles sont délimitées par des cloisons légères et les rampants de toiture équipés d'un complexe isolant mince thermo-réflecteur multicouche (sans masse thermique lourde).
+- **Inertie quasi-nulle :** Contrairement au salon qui dispose de 30 tonnes de pierre pour stocker la chaleur, les combles n'ont aucune capacité de stockage thermique passif.
+- **Conséquences directes sur la régulation :**
+  1. **En cas d'absence :** La chambre descend rapidement vers 15,8°C – 16,0°C car il n'y a pas de pierre pour rayonner la chaleur. Il est inutile de maintenir un palier intermédiaire à 18,5°C pour la chambre (ce palier est strictement réservé au salon pour ses murs en pierre).
+  2. **Relance rapide :** À l'inverse, dès que le radiateur de 1 150 W chauffe avec le clapet grand ouvert, la chambre remonte très vite en température car il n'y a que le volume d'air et peu de masse à réchauffer.
+  3. **Détection d'aération :** C'est ce refroidissement rapide qui avait provoqué par le passé de faux positifs lors des arrêts chaudière (seuil calibré à -1,8°C en 6 min pour distinguer une vraie ouverture de fenêtre).
+  4. **Pilotage de nuit :** La chambre est la pièce de référence nocturne car elle subit directement le refroidissement sous toiture dès que le chauffage se coupe.
 
 ### C. Menuiseries
 - Double vitrage performant sur l'ensemble du logement, éliminant les courants d'air parasites et limitant les ponts thermiques aux fenêtres.
 
+### D. Inventaire Physique des Émetteurs (Radiateurs & Surfaces)
+
+Tous les radiateurs en acier sont des modèles compacts panneau double avec ailettes de convection (Type 22 standard premier prix, épaisseur 10 cm) :
+
+| Pièce | Surface | Émetteur (Dimensions cm) | Type & Réglage Robinet | Puissance Nominale ($\Delta T 50$) | Puissance Réelle à 38°C (Ce matin) | Puissance Réelle à 52°C (Relance) |
+| :--- | :---: | :--- | :--- | :---: | :---: | :---: |
+| **Salon** | **30 m²** | 2× Acier Type 22 (120 × 60.5 × 10) | Têtes manuelles sur **5** (100% ouvert) | $2 \times 2\,000\text{ W} = \mathbf{4\,000\text{ W}}$ | $\approx 1\,110\text{ W}$ *(Déficit)* | $\approx \mathbf{2\,170\text{ W}}$ *(Chauffe vive)* |
+| **Cuisine** | **20 m²** | 1× Acier Type 22 (120 × 60.5 × 10) | Tête manuelle sur **5** (100% ouvert) | $\mathbf{2\,000\text{ W}}$ | $\approx 555\text{ W}$ | $\approx \mathbf{1\,085\text{ W}}$ |
+| **Chambre** *(Sous toit)* | **15 m²** | 1× Acier Type 22 (100 × 40.5 × 10) | Tête connectée Zigbee (`thermostat1`) | $\mathbf{1\,150\text{ W}}$ | $0\text{ W}$ *(Fermée à 16°C)* | $\approx \mathbf{625\text{ W}}$ *(Ouverte à 22°C)* |
+| **Bureau** *(Sous toit)* | **15 m²** | 1× Acier Type 22 (100 × 40.5 × 10) | Tête manuelle sur **2** (~16°C bridé) | $\mathbf{1\,150\text{ W}}$ | $\approx 50\text{ W}$ *(Très bridé)* | $\approx \mathbf{150\text{ W}}$ |
+| **Salle de bain** | **7 m²** | Sèche-serviette classique | Tête manuelle **ouverte à fond** | $\mathbf{500\text{ W}}$ | $\approx 140\text{ W}$ | $\approx \mathbf{270\text{ W}}$ |
+| **TOTAL MAISON** | **87 m²** | **6 émetteurs hydrauliques** | — | **$\approx 8\,800\text{ W}$** | **$\approx 1\,850\text{ W}$** | **$\approx 4\,300\text{ W}$** |
+
+#### Démonstration Thermodynamique Clé :
+- **Pourquoi l'eau tiède (38°C) faisait court-cycler la chaudière :**  
+  À 38°C d'eau, la maison n'absorbait que **1,85 kW**, alors que la chaudière Vitrocrossal ne peut pas descendre sous son minimum de **4,0 kW**. L'excédent de $+2,15\text{ kW}$ surchauffait l'échangeur en 3 minutes $\rightarrow$ arrêts perpétuels (8 cycles/h).
+- **Pourquoi l'eau à 52°C tourne en continu (zéro court-cycle) :**  
+  À 52°C d'eau, les radiateurs dissipent **$\approx 4,3\text{ kW}$**, soit plus que le minimum technique de la chaudière (4,0 kW). Le brûleur peut donc moduler en continu à 18% sans jamais couper.
+
 ---
 
-## 3. Loi d'Eau & Rendement de Condensation
+## 3. Loi d'Eau & Auto-Tuning Autonome (Zéro-Intervention)
 
-La température de l'eau envoyée dans les radiateurs est calculée automatiquement par la régulation climatique selon la température extérieure.
+La température de l'eau envoyée dans les radiateurs est pilotée de manière **100% autonome** par le package `packages/heating_curve_autotuning.yaml` selon une architecture à double boucle thermodynamique. L'utilisateur n'a plus jamais besoin d'ajuster ou de vérifier manuellement la pente ou le parallèle.
 
-### Paramètres configurés :
-- **Pente de chauffe (`heating_curve_slope`) :** `1.1`
-- **Décalage parallèle (`heating_curve_shift`) :** `0`
-- **Températures de référence ViCare :**
-  - Température normale : `17°C`
-  - Température confort : `19°C`
-  - Température réduite : `15°C`
+### A. Architecture de Contrôle à Double Boucle
+| Boucle | Grandeur | Plage | Comportement physique |
+| :--- | :--- | :--- | :--- |
+| **Boucle Rapide** (Intra-journalière) | **Parallèle (Shift)** | `+2` à `+6` | **Relance Boost (+6)** en demi-saison si salon $< \text{cible}$ ou écart $\ge 0.4^\circ\text{C}$ (+4 si $T_{\text{ext}} \le 0^\circ\text{C}$). L'eau monte à $46-48^\circ\text{C}$ pour dissiper $\ge 4.2\text{ kW}$ sans court-cycle.<br>**Croisière Éco (+2)** atteinte dès que le salon atteint la consigne cible ($19.0^\circ\text{C}$) pour éviter tout dépassement et maximiser la condensation ($98\%$). |
+| **Boucle Lente** (Saisonnière) | **Pente (Slope)** | `1.10` à `1.30`<br>*(Nominal : `1.20`)* | Calibrée sur l'enveloppe en pierre de Jaumont. Auto-ajustement passif à 04h00 par pas de $\pm 0.1$ uniquement en cas de grand froid ($T_{\text{ext}} \le 3.5^\circ\text{C}$) avec notification push d'information sur iPhone. En demi-saison, la pente reste strictement verrouillée à 1.20. |
 
-### Courbe de chauffe résultante :
-| Température Extérieure | Température de Départ Eau Calculée | Rendement Condensation |
-| :---: | :---: | :---: |
-| **+12°C** | **~34°C** | 🟢 Condensation Maximale (~98%) |
-| **+8°C** *(actuelle)* | **~38°C – 42°C** | 🟢 Condensation Maximale (~98%) |
-| **0°C** | **~38°C – 44°C** | 🟢 Condensation Maximale (~96%) |
-| **-5°C** | **~48°C** | 🟡 Condensation Partielle (~92%) |
+### B. Prise en compte de la Priorité Ballon ECS (200L) & Dissipation Douce Post-ECS
+Pendant la charge prioritaire du ballon sanitaire Vitocell 100 (`binary_sensor.vitrocrossal_300_cu3a_dhw_charging == 'on'`), Viessmann coupe le circulateur de chauffage. À la fin de la charge (corps de chauffe à 65-75°C), le chauffage bascule en circulation immédiate si la maison est en demande, mais l'impulsion boost ViCare à 21°C est strictement bloquée tant que $T_{\text{départ}} > 50^\circ\text{C}$ (consigne ambiante plafonnée à 19.0°C). Le circulateur diffuse ainsi les calories gratuites résiduelles dans les radiateurs en douceur sans allumer le brûleur en surchauffe locale.
 
-> [!TIP]
-> **Pourquoi une pente à 1.1 ?**  
-> Pour condenser la vapeur d'eau des gaz de combustion, l'eau revenant des radiateurs vers la chaudière doit être **inférieure à 45°C** (le point de rosée du gaz naturel est à 55°C). Avec une pente de 1.1, la chaudière reste en condensation maximale tout l'hiver, ce qui fait économiser 8% à 12% de gaz par rapport à une ancienne pente raide de 1.4.
+### C. Protection Quotas API ViCare & Sécurité
+- Délai minimal de **45 minutes** entre deux écritures ViCare pour respecter le quota journalier (~1450 requêtes).
+- Plafond absolu de sécurité : Shift max `+6` en demi-saison (`+4` sous 0°C), Pente max `1.30`. Consigne ViCare normale calée sur la cible physique (surélévation temporaire à 21°C en cas de retard >= 0.4°C).
 
 ---
 
@@ -123,46 +138,54 @@ L'automatisation principale est localisée dans [`packages/heating_manager_bedro
 ### A. Consignes Cibles par Pièce
 
 1. **Chambre (sous toiture mal isolée) :**
-   - **Mode Sommeil** (`schedule.schedule_chauffage_chambre` actif ET présence) : `17.0°C` (réglable via `input_number.heating_chambre_sleep`).
-   - **Mode Éco / Absence** (`zone.home == 0`) : `16.0°C` (`input_number.heating_chambre_eco`) avec déclenchement sous `15.5°C` (hystérésis 0.5°C).
+   - **Mode Sommeil** (22h00 – 09h00, `schedule.schedule_chauffage_chambre` actif ET présence) : `17.0°C` (réglable via `input_number.heating_chambre_sleep`).
+   - **Mode Éco / Absence** (09h00 – 22h00 ou `zone.home == 0`) : `16.0°C` (`input_number.heating_chambre_eco`) avec déclenchement sous `15.6°C` (deadband 0.4°C).
 
 2. **Salon :**
-   - **Absence** (`zone.home == 0`) : `16.0°C` (`input_number.heating_salon_away`) avec déclenchement sous `15.5°C` (hystérésis 0.5°C).
+   - **Sortie Courte (< 4h, ex: muscu, courses)** (`zone.home == 0` et durée < 4h) : `18.0°C` (`input_number.heating_salon_away_short`) pour préserver l'inertie des 30 tonnes de pierre de Jaumont tout en éliminant les relances brûleur intempestives.
+   - **Absence Prolongée (>= 4h, ex: journée complète)** (`zone.home == 0` et durée >= 4h) : `16.0°C` (`input_number.heating_salon_away`) avec déclenchement sous `15.5°C` (hystérésis 0.5°C).
+   - **Absence Prolongée Forcée (Week-end / Vacances / Nuitée)** : Déclenchable manuellement à tout moment via l'interrupteur `input_boolean.chauffage_mode_absence_forcee` sur le dashboard **Énergie & Maison** (vues Gaz & Chaudière).
+     - **Actions immédiates :** Abaissement salon à `16.0°C`, chambre à `16.0°C`, coupure immédiate de la chauffe ECS (cible ballon à `10°C`).
+     - **Préchauffage intelligent :** Sélecteur optionnel de date/heure de retour (`input_datetime.chauffage_retour_prevu`) relançant automatiquement le chauffage **3 heures avant** l'arrivée pour vaincre l'inertie de la pierre de Jaumont.
+     - **Désactivation de sécurité :** Dès le retour physique au domicile (`zone.home > 0`), le mode est automatiquement désactivé avec reprise immédiate du planning de confort et du créneau ECS (19h-23h).
+     - **Notifications :** Alerte iPhone avec récapitulatif à l'activation et au retour.
    - **Jour (08h00 – 18h00)** : `19.0°C` (`input_number.heating_salon_day`).
    - **Soir (18h00 – 00h00)** : `19.0°C` (`input_number.heating_salon_evening`).
    - **Nuit (00h00 – 08h00)** : `17.0°C` (`input_number.heating_salon_night`).
+   - **Relance Dynamique Post-Absence** : Si salon a du retard ($\ge 0.4^\circ\text{C}$), consigne ViCare temporairement à `21.0°C` (eau à ~48-50°C) pour vaincre l'inertie de la pierre avant de repasser en croisière douce.
 
 3. **Plancher Hors-Gel Sécurisé (Indépendant de l'occupation) :**
    - **Seuil absolu :** `8.0°C` (`frost_floor`). Si n'importe quelle pièce descend sous 8°C, la chaudière bascule immédiatement en `forcedNormal`, que la maison soit occupée ou vide.
 
-### B. Hystérésis Dynamique à Deux Seuils (Schmitt Trigger, Deadband 0.5°C)
+### B. Hystérésis Dynamique à Deux Seuils (Schmitt Trigger, Deadband 0.4°C)
 
-Pour éliminer l'effet « yoyo » (allumages intempestifs de quelques minutes), le système applique une hystérésis asymétrique avec une marge de 0.5°C :
+Pour éliminer les micro-allumages intempestifs et favoriser des macro-cycles continus sans surchauffe, le système applique une hystérésis calibrée à 0.4°C :
 
 ```mermaid
 stateDiagram-v2
     [*] --> Repos : Température OK
-    Repos --> Chauffe : T° mesurée < (Cible - 0.5°C)
+    Repos --> Chauffe : T° mesurée < (Cible - 0.4°C)
     Chauffe --> Chauffe : Chauffe maintenue tant que T° < Cible\n(et min. 15 minutes)
     Chauffe --> Repos : T° mesurée >= Cible ET Durée >= 15 min
 ```
 
 - **Si la chaudière est à l'arrêt (`dhw`) :**  
-  Le besoin de chauffe se déclenche **uniquement** si la température mesurée par la sonde murale passe sous :  
-  $$\text{Seuil de démarrage} = \text{Cible} - 0.5^\circ\text{C}$$  
-  *(Exemple : pour une consigne de 17.0°C, démarrage à 16.5°C).*
+  Le besoin de chauffe se déclenche dès que la température mesurée passe sous :  
+  $$\text{Seuil de démarrage} = \text{Cible} - 0.4^\circ\text{C}$$  
+  *(Exemple : pour une consigne salon de 19.0°C, redémarrage dès 18.6°C).*
 - **Si la chaudière est en chauffe (`forcedNormal`) :**  
-  Le chauffage est maintenu jusqu'à atteindre la vraie cible :  
-  $$\text{Seuil d'extinction} = \text{Cible}$$
+  Le chauffage est maintenu jusqu'à atteindre la vraie cible complète :  
+  $$\text{Seuil d'extinction} = \text{Cible}$$  
+  *(Exemple : extinction uniquement à 19.0°C réels).*
 - **Garde-fou temporel anti-court-cycle :**  
-  Une fois la chauffe démarrée, le système **interdit d'éteindre la chaudière avant 15 minutes continues de fonctionnement** (sauf si tout le monde quitte la maison). Cela permet au brûleur Matrix d'atteindre son palier de modulation stabilisé à basse puissance (17%).
-- **Anti-rebond au repos :** Après extinction, un délai de **10 minutes minimum** est respecté avant tout redémarrage.
+  Une fois la chauffe démarrée, le système **interdit d'éteindre la chaudière avant 15 minutes continues de fonctionnement** (sauf si tout le monde quitte la maison). Cela permet au brûleur Matrix d'atteindre son palier de modulation stabilisé à basse puissance (17-18%).
+- **Anti-rebond au repos (Veille passive cadencée) :** Après extinction (`dhw`), une pause minimale de **45 minutes en journée (08h00 – 00h00)** est respectée pour laisser l'inertie des 30 tonnes de pierre de Jaumont restituer la chaleur. La nuit (00h00 – 08h00), cette pause est raccourcie à **25 minutes** pour préserver la température des combles sous toiture sans inertie lourde.
 
 ### C. Synchronisation Dynamique de la Consigne d'Ambiance ViCare
 Pour éviter que la régulation interne Vitotronic ne calcule sa courbe sur une fausse cible basse (ex. 17°C) quand le salon demande 19°C, l'automatisation synchronise automatiquement la consigne ambiante de la chaudière ([`climate.vitrocrossal_300_cu3a_heating`](file:///root/config/packages/heating_manager_bedroom.yaml)) :
 - **Journée & Soirée (présence) :** `19.0°C` (ou selon besoin salon).
-- **Nuit (00h00 – 08h00) :** `17.0°C`.
-- **Absence :** `16.0°C`.
+- **Nuit (21h30 – 08h00) :** `17.0°C` (coupure anticipée synchronisée pour valoriser l'inertie de la pierre de Jaumont).
+- **Absence :** `16.0°C` (avec palier de maintien court à 18.0°C si < 4h).
 Cela garantit que l'eau envoyée dans les radiateurs dispose de la puissance thermique nécessaire pour vaincre l'inertie des murs en pierre sans provoquer de courts-cycles de surchauffe locale.
 
 ---
@@ -175,14 +198,15 @@ Dans la chambre, le radiateur est équipé d'une tête thermostatique Zigbee [`c
 Une tête thermostatique possède sa propre sonde interne située à quelques centimètres du corps en fonte/acier du radiateur. Lorsque la chaudière injectait de l'eau chaude, cette sonde locale montait immédiatement à 18°C-19°C. Comme la consigne transmise était de 17.0°C, la tête fermait son clapet (0% d'ouverture) alors que la chambre n'avait pas fini de chauffer.  
 Sans débit d'eau, l'échangeur de la chaudière surchauffait en 90 secondes et coupait net son brûleur (court-cycle destructeur).
 
-### La Solution Déployée (Débridage en Appel de Chauffe) :
+### La Solution Déployée (Débridage & Garde-Fou Hydraulique) :
 - **Tant que la chambre demande du chauffage (`bedroom_needs_heat = true`) :**  
   Home Assistant transmet à la vanne :  
   $$\text{Consigne Vanne} = \text{Cible Chambre} + 2.0^\circ\text{C}$$  
   *(Exemple : vanne forcée à 19.0°C pour une consigne chambre à 17.0°C).*  
   *Résultat :* Le clapet reste grand ouvert (100%), le débit est maximal, la chaudière évacue ses calories dans la pièce sans surchauffer.
 - **Dès que la sonde murale atteint la consigne (`bedroom_needs_heat = false`) :**  
-  La consigne de la vanne repasse à la valeur normale (`bedroom_target`). La tête se referme alors doucement.
+  * Cas nominal : La consigne de la vanne repasse à la valeur normale (`bedroom_target`, ex. 16.0°C).
+  * **Garde-fou hydraulique (Puits thermique) :** Dès que la chaudière tourne en journée (08h00 - 21h30) pour chauffer le salon, la vanne de la chambre est positionnée préventivement à **19.0°C** (et forcée à **19.5°C** en cas de court-cycle détecté, tant que la sonde murale est $< 18.5^\circ\text{C}$). Cela garantit le débit minimum ($> 4{,}5\text{ kW}$ minimum chaudière), augmentant le volume de circulation et coupant net tout risque de court-cycle, tout en préchauffant la chambre avant la nuit. À **21h30**, la coupure du salon et l'extinction du puits thermique sont **strictement synchronisées**, sanctuarisant la nuit sans allumage parasite de la chaudière pour la chambre seule.
 
 ---
 
@@ -203,7 +227,9 @@ Sans débit d'eau, l'échangeur de la chaudière surchauffait en 90 secondes et 
 - **Consigne permanente de base :** **50°C** (`number.vitrocrossal_300_cu3a_dhw_temperature` et `water_heater.vitrocrossal_300_cu3a_domestic_hot_water`).
   - *Avantage :* Réduit les déperditions statiques du ballon de 15% à 20% par rapport à une ancienne consigne à 55°C, tout en délivrant une eau très confortable pour les usages quotidiens (eau mitoyenne à 38-40°C).
 - **Boost manuel 1 heure :**  
-  Les scripts `hot_water_boost_1h` et `boost_eau_chaude_2_douches` permettent de forcer ponctuellement le ballon à **50°C** pendant 1 heure (en cas de forte consommation exceptionnelle en journée hors de la plage 19h-23h). À la fin de la minuterie, la consigne est automatiquement rétablie à sa valeur nominale (**50°C**).
+  Les scripts `hot_water_boost_1h` et `boost_eau_chaude_2_douches` permettent de forcer ponctuellement le ballon à **50°C** pendant 1 heure (en cas de besoin exceptionnel en journée hors de la plage habituelle).  
+  - **Verrouillage anti-doublon (19h00 – 23h00) :** Pendant la plage programmée du soir, le boost est automatiquement **désactivé** (bouton non cliquable avec mention *"En cours (19h-23h)"* et script bloqué) pour éviter tout conflit ou doublon.  
+  - À la fin de la minuterie, la consigne est automatiquement rétablie à sa valeur nominale (ou 10°C si absence prolongée active).
 
 ### D. Cycle Anti-Légionelle Hebdomadaire Automatisé
 - **Automatisation :** [`automation.cycle_anti_legionelle_hebdomadaire_ecs`](file:///root/config/packages/heating_manager_bedroom.yaml#L418-L450).
@@ -211,6 +237,16 @@ Sans débit d'eau, l'échangeur de la chaudière surchauffait en 90 secondes et 
 - **Action :** Consigne portée à **60°C** pendant 1h30 (jusqu'à 20h30).
 - **Désinfection :** Sur un grand volume de 200 Litres, une montée hebdomadaire à 60°C garantit l'élimination totale de tout germe ou bactérie dans l'ensemble de la cuve et du circuit.
 - **Retour normal :** À 20h30, la consigne revient automatiquement à **50°C** avec notification sur smartphone.
+
+### E. Absence Physique de Bouclage Sanitaire (`dhw_circulation_pump`)
+- **Constat d'installation :** Il n'existe **aucun réseau de bouclage d'eau chaude sanitaire (recirculation) ni circulateur physique** dans la maison.
+- **Télémétrie ViCare :** L'entité `binary_sensor.vitrocrossal_300_cu3a_dhw_circulation_pump` correspond au relais interne 28 de la Vitotronic 200 qui commute à vide de 05h40 à 00h12 selon le programme d'usine Viessmann.
+- **Directive formelle pour l'Agent IA :** Cette entité ne pilote aucun moteur physique et doit être **strictement ignorée** dans tous les bilans énergétiques, diagnostics de pertes thermiques et audits hebdomadaires.
+
+### F. Économie ECS lors des Week-ends d'Absence
+- **Automatisations :** [`automation.ecs_activation_plage_soir_19h`](file:///root/config/packages/heating_manager_bedroom.yaml) et [`automation.ecs_retablissement_au_retour_domicile`](file:///root/config/packages/heating_manager_bedroom.yaml).
+- **Principe :** Les vendredis, samedis et dimanches soirs à 19h00, si la maison est vide depuis plus de 4 heures (`zone.home == 0`) et qu'aucun retour n'est prévu ce soir, la chauffe du ballon est automatiquement **sautée** (`input_boolean.ecs_coupure_weekend_absent` actif) pour économiser 9 à 15 kWh de gaz par week-end.
+- **Rétablissement automatique :** Dès que Loïc ou Emma rentrent à la maison (`zone.home > 0`) entre 19h00 et 23h00, la consigne remonte immédiatement à 50°C pour assurer l'eau chaude du retour.
 
 ---
 
@@ -238,9 +274,40 @@ Définie dans [`packages/vitrocrossal_telemetry.yaml`](file:///root/config/packa
   - 🔴 **Court-cycle détecté :** Durée moyenne $< 12\text{ min/cycle}$.
 - **`sensor.vitrocrossal_allumages_derniere_heure` :**
   - Compte le nombre de démarrages du brûleur sur les 60 dernières minutes.
-  - Déclenche [`automation.vitrocrossal_alerte_court_cycle`](file:///root/config/packages/vitrocrossal_telemetry.yaml#L106) avec notification sur mobile si les allumages dépassent **4 par heure**.
+  - Déclenche [`automation.vitrocrossal_alerte_court_cycle`](file:///config/packages/vitrocrossal_telemetry.yaml#L178-L193) avec notification sur mobile si les allumages dépassent **6 par heure** (filtrage des transitions normales d'ECS et seuil anti-mitraillage).
 - **`sensor.vitrocrossal_efficacite_condensation` :**
-  - Calcule en temps réel si la chaudière condense à 98% (eau de départ $\le 48^\circ\text{C}$), 92% ($\le 55^\circ\text{C}$) ou hors condensation ($> 55^\circ\text{C}$).
+  - Calcule en temps réel si la chaudière condense à 98% (eau de départ $\le 54^\circ\text{C}$, retour froid $\le 42^\circ\text{C}$), 92% ($\le 60^\circ\text{C}$) ou hors condensation ($> 60^\circ\text{C}$).
+
+### B. Modélisation Énergétique, Gazpar & Télémétrie Brûleur
+
+Définie dans [`packages/gaz_performance.yaml`](file:///root/config/packages/gaz_performance.yaml) :
+
+1. **Courbe physique continue Matrix (kW PCS) :**
+   - La puissance instantanée [`sensor.vitrocrossal_puissance_bruleur_live`](file:///root/config/packages/gaz_performance.yaml) suit la modulation réelle du brûleur en Pouvoir Calorifique Supérieur (PCS) :
+     $$P(mod) = 4{,}5 + \left(\frac{\max(0, mod - 18)}{82}\right) \times 19{,}1\text{ kW PCS}$$
+   - Plancher à $4{,}5\text{ kW}$ pour $mod = 18\text{ \%}$, plafond à $23{,}6\text{ kW}$ pour $mod = 100\text{ \%}$.
+   - Bloc `availability:` strict : passage en `unavailable` en cas d'indisponibilité de l'API ViCare pour éviter toute injection de puissance fantôme.
+
+2. **Modélisation journalière calibrée (Régression empirique Gazpar 14 jours) :**
+   - Relevés certifiés GRDF Gazpar : $1\,123\text{ kWh PCS}$ sur 14 jours (moyenne : $80{,}2\text{ kWh/j}$).
+   - **Chauffage effectif :** **$8{,}0\text{ kW PCS}$** par heure de brûleur (intègre la modulation moyenne et les pics d'allumage $\approx 32\text{ Wh/cycle}$).
+   - **Charge ECS (Ballon 200 L) :** **$23{,}6\text{ kW PCS}$** par heure de charge (pleine charge nominale à haute température).
+   - Formule journalière : $E = (T_{heat} \times 8{,}0) + (T_{ecs} \times 23{,}6)\text{ kWh}$ ($R^2 = 0{,}863$, MAE $2{,}5\text{ kWh/j}$).
+
+3. **Persistance locale du coefficient de conversion PCS ($kWh/m^3$) :**
+   - Stocké dans [`input_number.gaz_converter_factor_kwh_m3`](file:///root/config/packages/gaz_performance.yaml) **sans valeur `initial:`**, garantissant la restauration native depuis `.storage/core.restore_state` à chaque redémarrage de Home Assistant.
+   - Resynchronisé automatiquement à chaque mise à jour de `sensor.gazpar_card` et au démarrage de Home Assistant via [`automation.gazpar_memorisation_facteur_conversion_pcs`](file:///root/config/packages/gaz_performance.yaml).
+
+4. **Recalage temporel J-1 / J-2 et Capteur d'écart Gazpar :**
+   - GRDF publie les relevés quotidiens avec 24 à 48 h de décalage.
+   - [`sensor.gaz_kwh_avant_hier`](file:///root/config/packages/gaz_performance.yaml) fige `sensor.gaz_kwh_hier` chaque soir à **23:59:50** (trigger time pur, restauration native au boot).
+   - [`sensor.gaz_officiel_ecart_telemetrie`](file:///root/config/packages/gaz_performance.yaml) compare la valeur Gazpar reçue avec la journée exacte correspondante (J-1 ou J-2), et passe proprement en `unavailable` si le relevé GRDF a plus de 48 h de retard.
+
+5. **Découpage géométrique dans l'audit hebdomadaire Hermes :**
+   - Dans [`hermes-scripts/heating_weekly_analysis.py`](file:///root/config/hermes-scripts/heating_weekly_analysis.py), `burner_split()` soustrait géométriquement les plages de charge ECS `binary_sensor.vitrocrossal_300_cu3a_dhw_charging` de chaque segment brûleur, sans perturbation par la chaleur résiduelle post-ECS (> 55°C).
+   - `heating_energy()` calcule l'énergie chauffage via la courbe continue Matrix.
+
+---
 
 ---
 

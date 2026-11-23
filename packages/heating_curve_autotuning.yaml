@@ -1,0 +1,361 @@
+###############################################################################
+# AUTO-TUNING LOI D'EAU VICARE (ANTI-COURT-CYCLE & ANTI-SURCONSOMMATION)
+# Système autonome double boucle :
+# - Boucle Rapide (Parallèle / Shift) : demi-saison, relances & anti-court-cycle
+# - Boucle Lente (Pente / Slope) : auto-calibration nocturne par grand froid
+###############################################################################
+
+input_boolean:
+  heating_curve_autotuning_enabled:
+    name: "Auto-Tuning Loi d'Eau"
+    icon: mdi:tune-vertical
+    initial: true
+
+input_number:
+  heating_curve_shift_eco:
+    name: "Parallèle Loi d'Eau (Croisière Éco)"
+    min: 0
+    max: 4
+    step: 1
+    mode: box
+    unit_of_measurement: "°C"
+    icon: mdi:leaf
+    initial: 2
+
+  heating_curve_shift_boost:
+    name: "Parallèle Loi d'Eau (Relance Boost)"
+    min: 2
+    max: 8
+    step: 1
+    mode: box
+    unit_of_measurement: "°C"
+    icon: mdi:rocket-launch
+    initial: 6
+
+input_datetime:
+  heating_curve_last_shift_change:
+    name: "Dernier ajustement parallèle loi d'eau"
+    has_date: true
+    has_time: true
+
+  heating_curve_last_slope_change:
+    name: "Dernier ajustement pente loi d'eau"
+    has_date: true
+    has_time: true
+
+template:
+  - sensor:
+      - name: "Régime Loi d'Eau"
+        unique_id: heating_curve_regime
+        icon: >-
+          {% if is_state('binary_sensor.vitrocrossal_300_cu3a_dhw_charging', 'on') %}
+            mdi:water-boiler
+          {% else %}
+            {% set shift = states('number.vitrocrossal_300_cu3a_heating_curve_shift') | int(2) %}
+            {% if shift >= 3 %}
+              mdi:rocket-launch
+            {% elif shift >= 2 %}
+              mdi:leaf
+            {% else %}
+              mdi:snowflake
+            {% endif %}
+          {% endif %}
+        state: >-
+          {% if is_state('binary_sensor.vitrocrossal_300_cu3a_dhw_charging', 'on') %}
+            Priorité ECS (Ballon 200L)
+          {% else %}
+            {% set shift = states('number.vitrocrossal_300_cu3a_heating_curve_shift') | int(2) %}
+            {% if shift >= 3 %}
+              Relance Boost (+{{ shift }})
+            {% elif shift >= 2 %}
+              Croisière Éco (+2)
+            {% else %}
+              Basse Température (+{{ shift }})
+            {% endif %}
+          {% endif %}
+        attributes:
+          shift_actuel: "{{ states('number.vitrocrossal_300_cu3a_heating_curve_shift') }}"
+          pente_actuelle: "{{ states('number.vitrocrossal_300_cu3a_heating_curve_slope') }}"
+          temperature_depart: "{{ states('sensor.vitrocrossal_300_cu3a_supply_temperature') }}"
+          efficacite_condensation: "{{ states('sensor.vitrocrossal_efficacite_condensation') }}"
+          allumages_derniere_heure: "{{ states('sensor.vitrocrossal_allumages_derniere_heure') }}"
+          ballon_ecs_en_charge: "{{ states('binary_sensor.vitrocrossal_300_cu3a_dhw_charging') }}"
+
+      - name: "Statut Chauffage Global"
+        unique_id: heating_statut_global
+        icon: >-
+          {% if is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+            mdi:bag-suitcase
+          {% elif is_state('binary_sensor.vitrocrossal_300_cu3a_dhw_charging', 'on') %}
+            mdi:water-boiler
+          {% elif not (states('zone.home') | int(0) > 0) %}
+            mdi:home-export-outline
+          {% elif is_state('climate.vitrocrossal_300_cu3a_heating', 'heat') or is_state_attr('climate.vitrocrossal_300_cu3a_heating', 'active_vicare_mode', 'forcedNormal') %}
+            {% set salon_t = states('sensor.thermo_2_temperature') | float(19) %}
+            {% set salon_target = states('sensor.consigne_chauffage_salon') | float(19) %}
+            {% if salon_t < salon_target %}
+              mdi:fire
+            {% else %}
+              mdi:leaf
+            {% endif %}
+          {% else %}
+            mdi:power-sleep
+          {% endif %}
+        state: >-
+          {% set someone_home = states('zone.home') | int(0) > 0 %}
+          {% set absence_forcee = is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+          {% set dhw_charging = is_state('binary_sensor.vitrocrossal_300_cu3a_dhw_charging', 'on') %}
+          {% set is_heating = is_state('climate.vitrocrossal_300_cu3a_heating', 'heat') or is_state_attr('climate.vitrocrossal_300_cu3a_heating', 'active_vicare_mode', 'forcedNormal') %}
+          {% set salon_t = states('sensor.thermo_2_temperature') | float(19) %}
+          {% set salon_target = states('sensor.consigne_chauffage_salon') | float(19) %}
+
+          {% if absence_forcee %}
+            Mode Absence Prolongée (Forcée)
+          {% elif not someone_home %}
+            Mode Absence (Éco)
+          {% elif dhw_charging %}
+            Chauffe Ballon ECS (200L)
+          {% elif is_heating and salon_t < salon_target %}
+            Relance Dynamique (+{{ states('number.vitrocrossal_300_cu3a_heating_curve_shift') | default(4) }})
+          {% elif is_heating and salon_t >= salon_target %}
+            Croisière Condensation (+{{ states('number.vitrocrossal_300_cu3a_heating_curve_shift') | default(6) }})
+          {% elif is_heating %}
+            Maintien Actif
+          {% else %}
+            Veille Sanitaire (DHW)
+          {% endif %}
+        attributes:
+          salon_temp: "{{ states('sensor.thermo_2_temperature') }}°C"
+          salon_target: "{{ states('sensor.consigne_chauffage_salon') }}°C"
+          chambre_temp: "{{ states('sensor.thermo_1_temperature') }}°C"
+          pente: "{{ states('number.vitrocrossal_300_cu3a_heating_curve_slope') }}"
+          shift: "{{ states('number.vitrocrossal_300_cu3a_heating_curve_shift') }}"
+          depart_chaudiere: "{{ states('sensor.vitrocrossal_300_cu3a_supply_temperature') }}°C"
+          condensation: "{{ states('sensor.vitrocrossal_efficacite_condensation') }}"
+          auto_tuning_actif: "{{ states('input_boolean.heating_curve_autotuning_enabled') }}"
+
+automation:
+  # ===========================================================================
+  # 1. BOUCLE RAPIDE : AUTO-TUNING DYNAMIQUE DU PARALLÈLE (SHIFT)
+  # ===========================================================================
+  - alias: "Loi d Eau - Auto Tuning Dynamique"
+    id: loi_d_eau_auto_tuning_dynamique
+    mode: restart
+    trigger:
+      - platform: time_pattern
+        minutes: "/15"
+      - platform: state
+        entity_id:
+          - sensor.thermo_1_temperature
+          - sensor.thermo_2_temperature
+      - platform: state
+        entity_id: binary_sensor.vitrocrossal_300_cu3a_dhw_charging
+        from: "on"
+        to: "off"
+
+    condition:
+      - condition: state
+        entity_id: input_boolean.heating_curve_autotuning_enabled
+        state: "on"
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: climate.vitrocrossal_300_cu3a_heating
+            state:
+              - unavailable
+              - unknown
+      # Pause pendant la charge du ballon ECS (la pompe chauffage est coupée par Viessmann)
+      - condition: state
+        entity_id: binary_sensor.vitrocrossal_300_cu3a_dhw_charging
+        state: "off"
+
+    action:
+      - variables:
+          shift_current: "{{ states('number.vitrocrossal_300_cu3a_heating_curve_shift') | int(2) }}"
+          shift_eco: "{{ states('input_number.heating_curve_shift_eco') | int(2) }}"
+          outside_temp: "{{ states('sensor.vitrocrossal_300_cu3a_outside_temperature') | float(8) }}"
+          last_change: "{{ states('input_datetime.heating_curve_last_shift_change') }}"
+          seconds_since_change: >-
+            {{
+              (as_timestamp(now()) - as_timestamp(last_change))
+              if last_change not in ['unknown', 'unavailable', 'none', '']
+              else 9999
+            }}
+          # Quota API ViCare : 45 min d'anti-rebond minimum entre deux écritures
+          can_change: "{{ seconds_since_change | float(9999) >= 2700 }}"
+
+          # Températures et cibles
+          salon_temp: "{{ states('sensor.thermo_2_temperature') | float(19) }}"
+          salon_target: "{{ states('sensor.consigne_chauffage_salon') | float(19) }}"
+          chambre_temp: "{{ states('sensor.thermo_1_temperature') | float(17) }}"
+          chambre_target: "{{ states('sensor.consigne_chauffage_chambre') | float(17) }}"
+          starts_last_hour: "{{ states('sensor.vitrocrossal_allumages_derniere_heure') | int(0) }}"
+          is_heating: "{{ is_state('climate.vitrocrossal_300_cu3a_heating', 'heat') or is_state_attr('climate.vitrocrossal_300_cu3a_heating', 'active_vicare_mode', 'forcedNormal') }}"
+
+          # Plafond Boost calcule dynamiquement :
+          # En demi-saison (T ext > 3°C), la courbe de base est basse (~32°C).
+          # Pour que l'eau monte a 46-48°C et absorbe les 4 kW sans court-cycle,
+          # le decalage (shift) doit etre d'au moins +6 a +7.
+          # Par grand froid (T ext <= 0°C), la pente 1.2 suffit et un shift de +4 suffit.
+          shift_boost_cfg: "{{ states('input_number.heating_curve_shift_boost') | int(6) }}"
+          shift_boost_max: >-
+            {% if (salon_target - salon_temp >= 0.4) and (outside_temp > 3.0) %}
+              {{ [shift_boost_cfg, 6] | max }}
+            {% elif outside_temp <= 0 %}
+              4
+            {% else %}
+              {{ shift_boost_cfg }}
+            {% endif %}
+
+          supply_temp: "{{ states('sensor.vitrocrossal_300_cu3a_supply_temperature') | float(0) }}"
+          seconds_since_dhw: >-
+            {% set last_dhw = states.binary_sensor.vitrocrossal_300_cu3a_dhw_charging.last_changed %}
+            {{ (as_timestamp(now()) - as_timestamp(last_dhw)) if last_dhw is defined else 9999 }}
+          post_ecs_cooldown: "{{ supply_temp > 52 and (seconds_since_dhw | float(9999) < 900) }}"
+
+          # Relance Boost (+4 a +6) : actif dès que le salon a du retard (< cible ou écart >= 0.4°C)
+          # ou dès qu'un court-cycle est détecté pour réhausser l'eau à 46°C et dissiper les 4 kW
+          # Bloqué temporairement si le corps de chauffe est saturé de calories post-charge ECS (> 52°C)
+          needs_boost: >-
+            {{
+              is_heating
+              and not post_ecs_cooldown
+              and (
+                (salon_temp < salon_target)
+                or (salon_target - salon_temp >= 0.4)
+                or (chambre_target - chambre_temp >= 0.8)
+                or (starts_last_hour >= 5)
+                or is_state('sensor.vitrocrossal_statut_cycle', '🔴 Court-cycle détecté')
+              )
+            }}
+
+          # En mi-saison avec macro-cyclage, maintenir le Shift a +6 pour que chaque allumage dispose directement d eau a 48-52°C.
+          # Le retour a shift_eco (+2) n intervient qu en absence prolongee forcee (vacances/week-end) ou hors saison (T ext > 16°C).
+          can_eco: >-
+            {{
+              is_state('input_boolean.chauffage_mode_absence_forcee', 'on')
+              or (outside_temp > 16.0)
+            }}
+
+      # Gestion du Shift par choose exclusif (sécurité anti-double appel ViCare)
+      - choose:
+          # 1. Passage en Relance Boost (+4)
+          - conditions:
+              - condition: template
+                value_template: "{{ needs_boost and (shift_current < shift_boost_max) and can_change }}"
+            sequence:
+              - action: number.set_value
+                target:
+                  entity_id: number.vitrocrossal_300_cu3a_heating_curve_shift
+                data:
+                  value: "{{ shift_boost_max }}"
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.heating_curve_last_shift_change
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+
+          # 2. Retour en Croisière Éco (+2) dès 18.7°C
+          - conditions:
+              - condition: template
+                value_template: "{{ can_eco and (shift_current > shift_eco) and can_change }}"
+            sequence:
+              - action: number.set_value
+                target:
+                  entity_id: number.vitrocrossal_300_cu3a_heating_curve_shift
+                data:
+                  value: "{{ shift_eco }}"
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.heating_curve_last_shift_change
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+
+  # ===========================================================================
+  # 2. BOUCLE LENTE : AUTO-CALIBRATION SAISONNIÈRE DE LA PENTE (SLOPE)
+  # ===========================================================================
+  - alias: "Loi d Eau - Auto Calibration Pente Grand Froid"
+    id: loi_d_eau_auto_calibration_pente
+    mode: single
+    trigger:
+      - platform: time
+        at: "04:00:00"
+
+    condition:
+      - condition: state
+        entity_id: input_boolean.heating_curve_autotuning_enabled
+        state: "on"
+      # Ne s'active que si grand froid extérieur (<= 3.5°C)
+      - condition: numeric_state
+        entity_id: sensor.vitrocrossal_300_cu3a_outside_temperature
+        below: 3.6
+      # Mode chauffage actif
+      - condition: template
+        value_template: "{{ is_state('climate.vitrocrossal_300_cu3a_heating', 'heat') or is_state_attr('climate.vitrocrossal_300_cu3a_heating', 'active_vicare_mode', 'forcedNormal') }}"
+
+    action:
+      - variables:
+          current_slope: "{{ states('number.vitrocrossal_300_cu3a_heating_curve_slope') | float(1.2) }}"
+          salon_temp: "{{ states('sensor.thermo_2_temperature') | float(19) }}"
+          salon_target: "{{ states('sensor.consigne_chauffage_salon') | float(19) }}"
+          outside_temp: "{{ states('sensor.vitrocrossal_300_cu3a_outside_temperature') | float(0) }}"
+          last_slope_change: "{{ states('input_datetime.heating_curve_last_slope_change') }}"
+          seconds_since_slope_change: >-
+            {{
+              (as_timestamp(now()) - as_timestamp(last_slope_change))
+              if last_slope_change not in ['unknown', 'unavailable', 'none', '']
+              else 99999
+            }}
+          # Pas plus d'un ajustement toutes les 20h
+          can_adjust_slope: "{{ seconds_since_slope_change | float(99999) >= 72000 }}"
+
+          # Déficit persistant à 4h du matin malgré la chauffe nocturne
+          needs_slope_increase: "{{ (salon_target - salon_temp) >= 0.8 }}"
+          # Surchauffe nocturne excessive
+          needs_slope_decrease: "{{ salon_temp >= (salon_target + 0.8) }}"
+
+      - choose:
+          # Hausse de la pente si déficit persistant par grand froid (plafonné à 1.3)
+          - conditions:
+              - condition: template
+                value_template: "{{ needs_slope_increase and (current_slope < 1.3) and can_adjust_slope }}"
+            sequence:
+              - action: number.set_value
+                target:
+                  entity_id: number.vitrocrossal_300_cu3a_heating_curve_slope
+                data:
+                  value: "{{ (current_slope + 0.1) | round(1) }}"
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.heating_curve_last_slope_change
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+              - action: notify.mobile_app_iphone_de_loic
+                data:
+                  title: "Loi d'eau : Pente augmentée (Grand Froid)"
+                  message: >-
+                    Température extérieure de {{ outside_temp | round(1) }}°C cette nuit.
+                    Pour compenser l'inertie de la pierre, la pente a été ajustée de {{ current_slope }} à {{ (current_slope + 0.1) | round(1) }}.
+                    Salon à {{ salon_temp | round(1) }}°C (cible {{ salon_target }}°C).
+
+          # Baisse de la pente si surchauffe par grand froid (plancher à 1.1)
+          - conditions:
+              - condition: template
+                value_template: "{{ needs_slope_decrease and (current_slope > 1.1) and can_adjust_slope }}"
+            sequence:
+              - action: number.set_value
+                target:
+                  entity_id: number.vitrocrossal_300_cu3a_heating_curve_slope
+                data:
+                  value: "{{ (current_slope - 0.1) | round(1) }}"
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.heating_curve_last_slope_change
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+              - action: notify.mobile_app_iphone_de_loic
+                data:
+                  title: "Loi d'eau : Pente optimisée (Anti-Surchauffe)"
+                  message: >-
+                    Température du salon à {{ salon_temp | round(1) }}°C pour une consigne de {{ salon_target }}°C.
+                    La pente a été abaissée de {{ current_slope }} à {{ (current_slope - 0.1) | round(1) }} pour préserver le rendement de condensation.

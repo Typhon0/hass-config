@@ -21,7 +21,7 @@ input_number:
     mode: box
     unit_of_measurement: "kWh/j"
     icon: mdi:fire
-    initial: 55
+    initial: 85
 
   gaz_target_daily_kwh:
     name: "Objectif gaz jour"
@@ -31,7 +31,7 @@ input_number:
     mode: box
     unit_of_measurement: "kWh/j"
     icon: mdi:target
-    initial: 40
+    initial: 65
 
   dju_base_temperature:
     name: "Température base DJU"
@@ -42,6 +42,41 @@ input_number:
     unit_of_measurement: "°C"
     icon: mdi:thermometer
     initial: 18
+
+  gaz_converter_factor_kwh_m3:
+    name: "Facteur conversion Gazpar PCS (kWh/m³)"
+    min: 9.0
+    max: 13.0
+    step: 0.01
+    mode: box
+    unit_of_measurement: "kWh/m³"
+    icon: mdi:calculator
+
+###############################################################################
+# AUTOMATION - SYNCHRONISATION FACTEUR CONVERSION PCS GRDF
+###############################################################################
+
+automation:
+  - alias: "Gazpar - Mémorisation Facteur Conversion PCS"
+    id: gazpar_memorisation_facteur_conversion_pcs
+    trigger:
+      - platform: state
+        entity_id: sensor.gazpar_card
+      - platform: homeassistant
+        event: start
+    condition:
+      - condition: template
+        value_template: >
+          {% set daily = state_attr('sensor.gazpar_card', 'daily') %}
+          {{ daily is sequence and daily is not string and daily | length > 0
+             and 'converter_factor_kwh/m3' in daily[0]
+             and (daily[0]['converter_factor_kwh/m3'] | float(0)) > 9.0 }}
+    action:
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.gaz_converter_factor_kwh_m3
+        data:
+          value: "{{ state_attr('sensor.gazpar_card', 'daily')[0]['converter_factor_kwh/m3'] | float(10.55) | round(2) }}"
 
 ###############################################################################
 # COMPTEURS JOUR / MOIS / ANNÉE (RELEVÉ OFFICIEL GAZPAR GRDF)
@@ -90,55 +125,99 @@ utility_meter:
     cycle: yearly
     periodically_resetting: false
 
+  gaz_kwh_bruleur_live_jour:
+    source: sensor.vitrocrossal_energie_gaz_cumulee
+    name: "Gaz kWh Brûleur Live Jour"
+    unique_id: gaz_kwh_burner_live_daily
+    cycle: daily
+    periodically_resetting: false
+
+sensor:
+  - platform: integration
+    source: sensor.vitrocrossal_puissance_bruleur_live
+    name: "Vitrocrossal Énergie Gaz Cumulée"
+    unique_id: vitrocrossal_energy_gas_cumulative
+    unit_time: h
+    round: 2
+    method: left
+
 template:
+  - trigger:
+      - platform: time
+        at: "23:59:50"
+    sensor:
+      - name: "Gaz kWh avant-hier"
+        unique_id: gaz_kwh_before_yesterday
+        icon: mdi:history
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state: "{{ states('sensor.gaz_kwh_hier') | float(0) }}"
+        attributes:
+          source: "Télémétrie mesurée Vitrocrossal (24h avant-veille J-2)"
+          date_capture: "{{ (now() - timedelta(days=1)).strftime('%Y-%m-%d') }}"
+
   - sensor:
       ##########################################################################
-      # ESTIMATION TEMPS RÉEL HYBRIDE (BRÛLEUR LIVE + GAZPAR OFFICIEL)
-      # Gazpar ne transmet qu'à J-1 (nuit). Ce capteur assure le direct.
+      # ESTIMATION TEMPS RÉEL CHAUDIÈRE (TÉLÉMÉTRIE DIRECTE VIESSMANN)
+      # 100% direct temps réel sans risque d'écrasement par les retards GRDF.
       ##########################################################################
+
+      - name: "Vitrocrossal Puissance Brûleur Live"
+        unique_id: vitrocrossal_burner_power_live
+        icon: mdi:flash
+        unit_of_measurement: "kW"
+        device_class: power
+        availability: >
+          {{ states('binary_sensor.vitrocrossal_300_cu3a_burner') in ['on', 'off'] and
+             states('sensor.vitrocrossal_300_cu3a_burner_modulation') not in ['unavailable', 'unknown', 'None', ''] }}
+        state: >
+          {% set burner_on = is_state('binary_sensor.vitrocrossal_300_cu3a_burner', 'on') %}
+          {% if not burner_on %}
+            0.0
+          {% else %}
+            {% set mod = states('sensor.vitrocrossal_300_cu3a_burner_modulation') | float(18.0) %}
+            {% set mod_eff = [18.0, [100.0, mod] | min] | max %}
+            {# Courbe universelle Matrix : 4.5 kW PCS (18% mod) à 23.6 kW PCS (100% mod) #}
+            {{ (4.5 + ((mod_eff - 18.0) / 82.0) * 19.1) | round(2) }}
+          {% endif %}
 
       - name: "Gaz kWh jour effectif"
         unique_id: gaz_kwh_today_effective
         icon: mdi:fire
         unit_of_measurement: "kWh"
+        device_class: energy
+        availability: >
+          {{ states('sensor.vitrocrossal_bruleur_temps_total_jour') not in ['unavailable', 'unknown', 'None', ''] and
+             states('sensor.vitrocrossal_bruleur_temps_ecs_jour') not in ['unavailable', 'unknown', 'None', ''] }}
         state: >
-          {% set gazpar_kwh = states('sensor.gaz_kwh_jour') | float(0) %}
-          {% set burner_hours = states('sensor.vitrocrossal_bruleur_temps_total_jour') | float(0) %}
-          {% set kw_nominal = 15.9 %}
-          {% if gazpar_kwh > 0 %}
-            {{ gazpar_kwh | round(1) }}
-          {% elif burner_hours > 0 %}
-            {{ (burner_hours * kw_nominal) | round(1) }}
-          {% else %}
-            0
-          {% endif %}
+          {% set total_h = states('sensor.vitrocrossal_bruleur_temps_total_jour') | float(0) %}
+          {% set dhw_h = states('sensor.vitrocrossal_bruleur_temps_ecs_jour') | float(0) %}
+          {% set heat_h = [0, (total_h - dhw_h)] | max %}
+          {# Modélisation physique calibrée Vitrocrossal : Chauffage effectif (8.0 kW PCS) + ECS pleine puissance (23.6 kW PCS) #}
+          {{ ((heat_h * 8.0) + (dhw_h * 23.6)) | round(1) }}
         attributes:
-          source: >
-            {% if (states('sensor.gaz_kwh_jour') | float(0)) > 0 %}
-              Relevé officiel Gazpar (GRDF)
-            {% else %}
-              Estimation temps réel brûleur Vitrocrossal
-            {% endif %}
-          gazpar_brut: "{{ states('sensor.gaz_kwh_jour') }}"
-          heures_bruleur: "{{ states('sensor.vitrocrossal_bruleur_temps_total_jour') }}"
+          source: "Télémétrie directe Vitrocrossal (8.0 kW Chauffage / 23.6 kW ECS PCS)"
+          heures_bruleur_total: "{{ states('sensor.vitrocrossal_bruleur_temps_total_jour') }}"
+          heures_bruleur_chauffage: >
+            {{ ([0, ((states('sensor.vitrocrossal_bruleur_temps_total_jour') | float(0)) - (states('sensor.vitrocrossal_bruleur_temps_ecs_jour') | float(0)))] | max) | round(2) }}
+          heures_bruleur_ecs: "{{ states('sensor.vitrocrossal_bruleur_temps_ecs_jour') }}"
+          puissance_bruleur_live: "{{ states('sensor.vitrocrossal_puissance_bruleur_live') }} kW"
 
       - name: "Gaz m3 jour effectif"
         unique_id: gaz_m3_today_effective
         icon: mdi:fire
         unit_of_measurement: "m³"
+        device_class: gas
+        availability: >
+          {{ states('sensor.gaz_kwh_jour_effectif') not in ['unavailable', 'unknown', 'None', ''] }}
         state: >
-          {% set gazpar_m3 = states('sensor.gaz_m3_jour') | float(0) %}
           {% set kwh = states('sensor.gaz_kwh_jour_effectif') | float(0) %}
-          {% if gazpar_m3 > 0 %}
-            {{ gazpar_m3 | round(1) }}
-          {% elif kwh > 0 %}
-            {{ (kwh / 10.55) | round(1) }}
-          {% else %}
-            0
-          {% endif %}
+          {% set factor = states('input_number.gaz_converter_factor_kwh_m3') | float(10.55) %}
+          {% set factor_eff = factor if factor > 8.0 else 10.55 %}
+          {{ (kwh / factor_eff) | round(2) }}
 
       ##########################################################################
-      # CAPTEURS COÛTS
+      # CAPTEURS COÛTS & JOURNÉE D'HIER (TÉLÉMÉTRIE 24H SANS TROU)
       ##########################################################################
 
       - name: "Gaz coût jour"
@@ -154,17 +233,169 @@ template:
         unique_id: gaz_kwh_yesterday
         icon: mdi:history
         unit_of_measurement: "kWh"
+        device_class: energy
+        availability: >
+          {{ states('sensor.vitrocrossal_bruleur_temps_total_hier') not in ['unavailable', 'unknown', 'None', ''] and
+             states('sensor.vitrocrossal_bruleur_temps_ecs_hier') not in ['unavailable', 'unknown', 'None', ''] }}
         state: >
-          {{ state_attr('sensor.gaz_kwh_jour', 'last_period') | float(0) | round(1) }}
+          {% set total_h = states('sensor.vitrocrossal_bruleur_temps_total_hier') | float(0) %}
+          {% set dhw_h = states('sensor.vitrocrossal_bruleur_temps_ecs_hier') | float(0) %}
+          {% set heat_h = [0, (total_h - dhw_h)] | max %}
+          {{ ((heat_h * 8.0) + (dhw_h * 23.6)) | round(1) }}
+        attributes:
+          source: "Télémétrie mesurée Vitrocrossal (24h veille calibrée 8.0/23.6 kW PCS)"
+          heures_bruleur_total: "{{ states('sensor.vitrocrossal_bruleur_temps_total_hier') }}"
+          heures_bruleur_chauffage: >
+            {{ ([0, ((states('sensor.vitrocrossal_bruleur_temps_total_hier') | float(0)) - (states('sensor.vitrocrossal_bruleur_temps_ecs_hier') | float(0)))] | max) | round(2) }}
+          heures_bruleur_ecs: "{{ states('sensor.vitrocrossal_bruleur_temps_ecs_hier') }}"
 
       - name: "Gaz coût hier"
         unique_id: gaz_cost_yesterday
         icon: mdi:currency-eur
         unit_of_measurement: "€"
         state: >
-          {% set kwh = state_attr('sensor.gaz_kwh_jour', 'last_period') | float(0) %}
+          {% set kwh = states('sensor.gaz_kwh_hier') | float(0) %}
           {% set price = states('input_number.gaz_price_kwh') | float(0.11) %}
           {{ (kwh * price) | round(2) }}
+
+      ##########################################################################
+      # RELEVÉ OFFICIEL GRDF GAZPAR CERTIFIÉ (DISTRIBUTEUR)
+      ##########################################################################
+
+      - name: "Gaz officiel dernier jour date"
+        unique_id: gaz_official_last_day_date
+        icon: mdi:calendar-check
+        state: >
+          {% set daily = state_attr('sensor.gazpar_card', 'daily') %}
+          {% if daily and daily | length > 0 %}
+            {{ daily[0].time_period }}
+          {% else %}
+            Inconnu
+          {% endif %}
+
+      - name: "Gaz officiel dernier jour kWh"
+        unique_id: gaz_official_last_day_kwh
+        icon: mdi:fire
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state: >
+          {% set daily = state_attr('sensor.gazpar_card', 'daily') %}
+          {% if daily and daily | length > 0 %}
+            {{ daily[0].energy_kwh | float(0) | round(1) }}
+          {% else %}
+            0.0
+          {% endif %}
+        attributes:
+          date: "{{ states('sensor.gaz_officiel_dernier_jour_date') }}"
+          type: "Mesuré GRDF certifié"
+
+      - name: "Gaz officiel dernier jour m3"
+        unique_id: gaz_official_last_day_m3
+        icon: mdi:fire
+        unit_of_measurement: "m³"
+        device_class: gas
+        state: >
+          {% set daily = state_attr('sensor.gazpar_card', 'daily') %}
+          {% if daily and daily | length > 0 %}
+            {{ daily[0].volume_m3 | float(0) | round(2) }}
+          {% else %}
+            0.0
+          {% endif %}
+
+      - name: "Gaz officiel dernier jour coût"
+        unique_id: gaz_official_last_day_cost
+        icon: mdi:currency-eur
+        unit_of_measurement: "€"
+        state: >
+          {% set kwh = states('sensor.gaz_officiel_dernier_jour_kwh') | float(0) %}
+          {% set price = states('input_number.gaz_price_kwh') | float(0.11) %}
+          {{ (kwh * price) | round(2) }}
+
+      - name: "Gaz officiel recalage date"
+        unique_id: gaz_official_alignment_status
+        icon: mdi:calendar-sync
+        state: >
+          {% set date_str = states('sensor.gaz_officiel_dernier_jour_date') %}
+          {% if date_str in ['unknown', 'unavailable', 'None', ''] %}
+            Inconnu
+          {% else %}
+            {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
+            {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
+            {% if date_str == hier_str %}
+              J-1 (Hier)
+            {% elif date_str == avant_hier_str %}
+              J-2 (Avant-hier)
+            {% else %}
+              Décalage {{ date_str }}
+            {% endif %}
+          {% endif %}
+        attributes:
+          date_officielle: "{{ states('sensor.gaz_officiel_dernier_jour_date') }}"
+          est_hier: "{{ states('sensor.gaz_officiel_dernier_jour_date') == (now() - timedelta(days=1)).strftime('%d/%m/%Y') }}"
+          est_avant_hier: "{{ states('sensor.gaz_officiel_dernier_jour_date') == (now() - timedelta(days=2)).strftime('%d/%m/%Y') }}"
+          kwh_gazpar: "{{ states('sensor.gaz_officiel_dernier_jour_kwh') }}"
+
+      - name: "Gaz officiel écart télémétrie"
+        unique_id: gaz_official_telemetry_delta
+        icon: mdi:delta
+        unit_of_measurement: "kWh"
+        availability: >
+          {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
+          {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
+          {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
+          {% set telem_ok = (date_gz == hier_str and states('sensor.gaz_kwh_hier') not in ['unavailable', 'unknown', 'None', '']) or
+                            (date_gz == avant_hier_str and states('sensor.gaz_kwh_avant_hier') not in ['unavailable', 'unknown', 'None', '']) %}
+          {{ telem_ok and (states('sensor.gaz_officiel_dernier_jour_kwh') | float(0)) > 0 }}
+        state: >
+          {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
+          {% set kwh_gz = states('sensor.gaz_officiel_dernier_jour_kwh') | float(0) %}
+          {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
+          {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
+          {% if date_gz == hier_str %}
+            {% set kwh_telem = states('sensor.gaz_kwh_hier') | float(0) %}
+            {{ (kwh_telem - kwh_gz) | round(1) }}
+          {% elif date_gz == avant_hier_str %}
+            {% set kwh_telem = states('sensor.gaz_kwh_avant_hier') | float(0) %}
+            {{ (kwh_telem - kwh_gz) | round(1) }}
+          {% else %}
+            0.0
+          {% endif %}
+        attributes:
+          date_officielle: "{{ states('sensor.gaz_officiel_dernier_jour_date') }}"
+          kwh_gazpar: "{{ states('sensor.gaz_officiel_dernier_jour_kwh') }}"
+          kwh_telemetrie: >
+            {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
+            {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
+            {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
+            {% if date_gz == hier_str %}
+              {{ states('sensor.gaz_kwh_hier') }}
+            {% elif date_gz == avant_hier_str %}
+              {{ states('sensor.gaz_kwh_avant_hier') }}
+            {% else %}
+              Inconnu
+            {% endif %}
+          statut_reconciliation: >
+            {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
+            {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
+            {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
+            {% if date_gz == hier_str %}
+              Comparé sur J-1 (Hier)
+            {% elif date_gz == avant_hier_str %}
+              Comparé sur J-2 (Avant-hier)
+            {% else %}
+              Décalage GRDF > 2 jours
+            {% endif %}
+          ecart_pourcentage: >
+            {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
+            {% set kwh_gz = states('sensor.gaz_officiel_dernier_jour_kwh') | float(0) %}
+            {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
+            {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
+            {% set kwh_telem = (states('sensor.gaz_kwh_hier') | float(0)) if date_gz == hier_str else ((states('sensor.gaz_kwh_avant_hier') | float(0)) if date_gz == avant_hier_str else 0) %}
+            {% if kwh_gz > 0 and kwh_telem > 0 %}
+              {{ (((kwh_telem - kwh_gz) / kwh_gz) * 100) | round(1) }} %
+            {% else %}
+              N/A
+            {% endif %}
 
       - name: "Gaz coût mois"
         unique_id: gaz_cost_month
@@ -220,7 +451,7 @@ template:
         icon: mdi:leaf
         unit_of_measurement: "kWh"
         state: >
-          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(55) %}
+          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(85) %}
           {% set today = states('sensor.gaz_kwh_jour_effectif') | float(0) %}
           {{ (ref - today) | round(1) }}
 
@@ -229,7 +460,7 @@ template:
         icon: mdi:percent
         unit_of_measurement: "%"
         state: >
-          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(55) %}
+          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(85) %}
           {% set today = states('sensor.gaz_kwh_jour_effectif') | float(0) %}
           {% if ref > 0 %}
             {{ (((ref - today) / ref) * 100) | round(1) }}
@@ -242,7 +473,7 @@ template:
         icon: mdi:target
         unit_of_measurement: "kWh"
         state: >
-          {% set target = states('input_number.gaz_target_daily_kwh') | float(40) %}
+          {% set target = states('input_number.gaz_target_daily_kwh') | float(65) %}
           {% set today = states('sensor.gaz_kwh_jour_effectif') | float(0) %}
           {{ (today - target) | round(1) }}
 
@@ -251,7 +482,7 @@ template:
         icon: mdi:leaf-circle
         unit_of_measurement: "kWh"
         state: >
-          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(55) %}
+          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(85) %}
           {% set month = states('sensor.gaz_kwh_mois') | float(0) %}
           {% set day = now().day | float(1) %}
           {% set ref_total = ref * day %}
@@ -284,7 +515,7 @@ template:
         icon: mdi:fire
         unit_of_measurement: "kWh/j"
         state: >
-          {{ states('input_number.gaz_reference_daily_kwh') | float(55) }}
+          {{ states('input_number.gaz_reference_daily_kwh') | float(85) }}
 
       ##########################################################################
       # STATUT - Indicateur texte de performance
@@ -350,8 +581,12 @@ template:
         state: >
           {% set total_h = states('sensor.vitrocrossal_bruleur_temps_total_jour') | float(0) %}
           {% set dhw_h = states('sensor.vitrocrossal_bruleur_temps_ecs_jour') | float(0) %}
-          {% if total_h > 0 %}
-            {{ ([0, [(dhw_h / total_h) * 100, 100] | min] | max) | round(1) }}
+          {% set heat_h = [0, (total_h - dhw_h)] | max %}
+          {% set e_dhw = dhw_h * 23.6 %}
+          {% set e_heat = heat_h * 8.0 %}
+          {% set e_total = e_dhw + e_heat %}
+          {% if e_total > 0 %}
+            {{ ((e_dhw / e_total) * 100) | round(1) }}
           {% else %}
             0
           {% endif %}

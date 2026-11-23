@@ -4,14 +4,18 @@ boost_timer:
   variables:
     state_on: >
       [[[
+        const h = new Date().getHours();
+        if (h >= 19 && h < 23) return true;
         return ['on', 'home', 'cool', 'fan_only', 'playing', 'unlocked', 'active']
           .indexOf(!entity || entity.state) !== -1;
       ]]]
   custom_fields:
     icon: >
       [[[
+        const h = new Date().getHours();
+        const isEcsHours = (h >= 19 && h < 23);
         const color =
-          entity && entity.state === 'active'
+          (entity && entity.state === 'active') || isEcsHours
             ? 'var(--warning-color)'
             : '#97989c';
 

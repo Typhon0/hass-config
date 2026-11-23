@@ -2,6 +2,13 @@
 # VITROCROSSAL 300 TELEMETRY & ANTI-SHORT-CYCLE
 ###############################################################################
 
+utility_meter:
+  vitrocrossal_allumages_bruleur_jour:
+    source: sensor.vitrocrossal_300_cu3a_burner_starts
+    name: "Vitrocrossal Allumages Brûleur Jour"
+    unique_id: vitrocrossal_burner_starts_counter_daily
+    cycle: daily
+
 sensor:
   - platform: history_stats
     name: "Vitrocrossal Allumages Derniere Heure"
@@ -39,6 +46,24 @@ sensor:
     start: "{{ today_at('00:00') }}"
     end: "{{ now() }}"
 
+  - platform: history_stats
+    name: "Vitrocrossal Bruleur Temps Total Hier"
+    unique_id: vitrocrossal_burner_time_total_yesterday
+    entity_id: binary_sensor.vitrocrossal_300_cu3a_burner
+    state: "on"
+    type: time
+    end: "{{ today_at('00:00') }}"
+    duration: "24:00:00"
+
+  - platform: history_stats
+    name: "Vitrocrossal Bruleur Temps ECS Hier"
+    unique_id: vitrocrossal_burner_time_dhw_yesterday
+    entity_id: binary_sensor.vitrocrossal_300_cu3a_dhw_charging
+    state: "on"
+    type: time
+    end: "{{ today_at('00:00') }}"
+    duration: "24:00:00"
+
 template:
   - sensor:
       - name: "Vitrocrossal Heures Bruleur Jour"
@@ -48,16 +73,23 @@ template:
         state: >
           {{ states('sensor.vitrocrossal_bruleur_temps_total_jour') | float(0) | round(2) }}
 
+      - name: "Vitrocrossal Heures Bruleur Hier"
+        unique_id: vitrocrossal_burner_hours_yesterday_display
+        unit_of_measurement: "h"
+        icon: mdi:clock-outline
+        state: >
+          {{ states('sensor.vitrocrossal_bruleur_temps_total_hier') | float(0) | round(2) }}
+
       - name: "Vitrocrossal Duree Moyenne Cycle"
         unique_id: vitrocrossal_avg_cycle_duration
         unit_of_measurement: "min"
         icon: mdi:timer-outline
         state: >
           {% set s1 = states('sensor.vitrocrossal_allumages_jour') %}
-          {% set s2 = states('sensor.vitrocrossal_allumages_jour_2') %}
-          {% set starts = (s1 | float(0)) if s1 not in ['unknown', 'unavailable', 'none', ''] else ((s2 | float(0)) if s2 not in ['unknown', 'unavailable', 'none', ''] else 0) %}
+          {% set s3 = states('sensor.vitrocrossal_allumages_bruleur_jour') %}
+          {% set starts = (s1 | float(0)) if s1 not in ['unknown', 'unavailable', 'none', ''] else ((s3 | float(0)) if s3 not in ['unknown', 'unavailable', 'none', ''] else 0) %}
           {% set hours = states('sensor.vitrocrossal_bruleur_temps_total_jour') %}
-          {% if hours in ['unknown', 'unavailable', 'none', ''] or (s1 in ['unknown', 'unavailable'] and s2 in ['unknown', 'unavailable']) %}
+          {% if hours in ['unknown', 'unavailable', 'none', ''] or s1 in ['unknown', 'unavailable'] %}
             {{ this.state if this is defined and this.state not in ['unknown', 'unavailable', 'none', ''] else 'unavailable' }}
           {% elif starts > 0 and (hours | float(0)) > 0 %}
             {{ (((hours | float(0)) / starts) * 60) | round(1) }}
@@ -71,10 +103,10 @@ template:
         state: >
           {% set raw_avg = states('sensor.vitrocrossal_duree_moyenne_cycle') %}
           {% set s1 = states('sensor.vitrocrossal_allumages_jour') %}
-          {% set s2 = states('sensor.vitrocrossal_allumages_jour_2') %}
-          {% set starts = (s1 | float(0)) if s1 not in ['unknown', 'unavailable', 'none', ''] else ((s2 | float(0)) if s2 not in ['unknown', 'unavailable', 'none', ''] else 0) %}
+          {% set s3 = states('sensor.vitrocrossal_allumages_bruleur_jour') %}
+          {% set starts = (s1 | float(0)) if s1 not in ['unknown', 'unavailable', 'none', ''] else ((s3 | float(0)) if s3 not in ['unknown', 'unavailable', 'none', ''] else 0) %}
           {% set is_burner_on = is_state('binary_sensor.vitrocrossal_300_cu3a_burner', 'on') %}
-          {% if raw_avg in ['unknown', 'unavailable', 'none', ''] or (s1 in ['unknown', 'unavailable'] and s2 in ['unknown', 'unavailable']) %}
+          {% if raw_avg in ['unknown', 'unavailable', 'none', ''] or s1 in ['unknown', 'unavailable'] %}
             {{ this.state if this is defined and this.state not in ['unknown', 'unavailable', 'none', ''] else 'unknown' }}
           {% elif starts == 0 %}
             À l'arrêt
@@ -102,9 +134,9 @@ template:
             Repos
           {% elif is_dhw %}
             🔵 Production Eau Chaude (T° élevée normale)
-          {% elif supply <= 48 %}
+          {% elif supply <= 54 %}
             🟢 Condensation Maximale (~98%)
-          {% elif supply <= 55 %}
+          {% elif supply <= 60 %}
             🟡 Condensation Partielle (~92%)
           {% else %}
             🟠 Hors plage condensation (< 88%)
@@ -149,7 +181,7 @@ template:
           {% elif ext < -3 %}
             👀 Vigilance Grand Froid (Surveiller)
           {% else %}
-            🟢 Réglage optimal (Pente 1.1 / Parallèle 0)
+            🟢 Réglage optimal (Pente {{ states('number.vitrocrossal_300_cu3a_heating_curve_slope') | default(1.2) }} / Shift +{{ states('number.vitrocrossal_300_cu3a_heating_curve_shift') | default(6) }})
           {% endif %}
         attributes:
           recommandation_action: >
@@ -182,12 +214,22 @@ automation:
     trigger:
       - platform: numeric_state
         entity_id: sensor.vitrocrossal_allumages_derniere_heure
-        above: 4
+        above: 6
+        for:
+          minutes: 15
+    condition:
+      # Anti-répétition : max 1 alerte toutes les 2 heures pour ne pas spammer
+      - condition: template
+        value_template: >-
+          {{
+            this.attributes.last_triggered is none
+            or (now() - this.attributes.last_triggered).total_seconds() >= 7200
+          }}
     action:
       - action: notify.mobile_app_iphone_de_loic
         data:
-          title: " Chaudière : Fréquence d'allumage élevée"
+          title: "⚠️ Chaudière : Fréquence d'allumage élevée persistante"
           message: >-
-            La Vitrocrossal 300 s'est allumée {{ states('sensor.vitrocrossal_allumages_derniere_heure') }} fois au cours de la dernière heure.
+            La Vitrocrossal 300 s'est allumée {{ states('sensor.vitrocrossal_allumages_derniere_heure') }} fois au cours de la dernière heure (> 6/h maintenu plus de 15 min).
             Durée moyenne du jour : {{ states('sensor.vitrocrossal_duree_moyenne_cycle') }} min/cycle.
-            Vérifiez l'ouverture des robinets de radiateur ou la consigne de température.
+            L'auto-guérison (ouverture puits thermique chambre & boost eau) est engagée. Vérifiez si des robinets manuels sont anormalement fermés.

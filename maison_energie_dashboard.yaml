@@ -16,6 +16,46 @@ views:
       ##########################################################################
       - type: vertical-stack
         cards:
+          # Contrôle Rapide : Mode Absence Prolongée
+          - type: custom:mushroom-template-card
+            primary: >-
+              {% if is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+                Mode Absence Prolongée (Actif)
+              {% else %}
+                Chauffage Normal & Régulation Auto
+              {% endif %}
+            secondary: >-
+              {% if is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+                {% set ret = states('input_datetime.chauffage_retour_prevu') %}
+                Consignes 16°C & ECS coupée{% if ret not in ['unknown', 'unavailable', 'none', ''] and as_timestamp(ret) > as_timestamp(now()) %} • Préchauffage prévu 3h avant {{ as_timestamp(ret) | timestamp_custom('%d/%m %H:%M') }}{% endif %}
+              {% else %}
+                Cliquez pour forcer l'absence (Week-end / Vacances)
+              {% endif %}
+            icon: mdi:bag-suitcase
+            icon_color: >-
+              {% if is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+                deep-orange
+              {% else %}
+                grey
+              {% endif %}
+            layout: horizontal
+            tap_action:
+              action: toggle
+            entity: input_boolean.chauffage_mode_absence_forcee
+
+          # Date et heure de retour prévue (affiché uniquement si absence active)
+          - type: conditional
+            conditions:
+              - entity: input_boolean.chauffage_mode_absence_forcee
+                state: "on"
+            card:
+              type: entities
+              show_header_toggle: false
+              entities:
+                - entity: input_datetime.chauffage_retour_prevu
+                  name: Date/Heure de retour (relance auto -3h)
+                  icon: mdi:calendar-clock
+
           # KPIs en tête
           - type: horizontal-stack
             cards:
@@ -47,23 +87,23 @@ views:
                 entity: sensor.gaz_kwh_jour_effectif
                 name: Conso Aujourd'hui
                 min: 0
-                max: 80
+                max: 120
                 needle: true
                 severity:
                   green: 0
-                  yellow: 40
-                  red: 55
+                  yellow: 65
+                  red: 85
 
               - type: gauge
                 entity: sensor.gaz_projection_mois
                 name: Projection Mois
                 min: 0
-                max: 1800
+                max: 3000
                 needle: true
                 severity:
                   green: 0
-                  yellow: 1200
-                  red: 1700
+                  yellow: 1950
+                  red: 2550
           # Résumé du Jour (Pleine Largeur)
           - type: entities
             title: Résumé du Jour
@@ -76,9 +116,17 @@ views:
               - entity: sensor.gaz_cout_jour
                 name: Dépense estimée aujourd'hui
               - entity: sensor.gaz_kwh_hier
-                name: Conso officielle Gazpar (Hier)
+                name: Conso mesurée hier (chaudière)
               - entity: sensor.gaz_cout_hier
-                name: Coût officiel Gazpar (Hier)
+                name: Coût mesuré hier
+              - type: divider
+              - entity: sensor.gaz_officiel_dernier_jour_kwh
+                name: Dernier relevé officiel GRDF
+              - entity: sensor.gaz_officiel_dernier_jour_date
+                name: Date officielle certifiée
+              - entity: sensor.gaz_officiel_dernier_jour_cout
+                name: Coût officiel certifié
+              - type: divider
               - entity: sensor.gaz_dju_jour
                 name: DJU (Degrés-Jours Froid)
               - entity: sensor.vitrocrossal_depart_recommande_loi_d_eau
@@ -128,9 +176,9 @@ views:
                 color_thresholds:
                   - value: 0
                     color: "#43a047"
-                  - value: 40
+                  - value: 65
                     color: "#fbc02d"
-                  - value: 55
+                  - value: 85
                     color: "#e53935"
 
               - type: custom:mini-graph-card
@@ -166,7 +214,7 @@ views:
             span:
               end: day
             series:
-              - entity: sensor.gaz_kwh_jour
+              - entity: sensor.gaz_kwh_jour_effectif
                 type: column
                 name: Conso Gaz (kWh)
                 color: "#ff9800"
@@ -323,6 +371,46 @@ views:
       ##########################################################################
       - type: vertical-stack
         cards:
+          # Contrôle Rapide : Mode Absence Prolongée
+          - type: custom:mushroom-template-card
+            primary: >-
+              {% if is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+                Mode Absence Prolongée (Actif)
+              {% else %}
+                Chauffage Normal & Régulation Auto
+              {% endif %}
+            secondary: >-
+              {% if is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+                {% set ret = states('input_datetime.chauffage_retour_prevu') %}
+                Consignes 16°C & ECS coupée{% if ret not in ['unknown', 'unavailable', 'none', ''] and as_timestamp(ret) > as_timestamp(now()) %} • Préchauffage prévu 3h avant {{ as_timestamp(ret) | timestamp_custom('%d/%m %H:%M') }}{% endif %}
+              {% else %}
+                Cliquez pour forcer l'absence (Week-end / Vacances)
+              {% endif %}
+            icon: mdi:bag-suitcase
+            icon_color: >-
+              {% if is_state('input_boolean.chauffage_mode_absence_forcee', 'on') %}
+                deep-orange
+              {% else %}
+                grey
+              {% endif %}
+            layout: horizontal
+            tap_action:
+              action: toggle
+            entity: input_boolean.chauffage_mode_absence_forcee
+
+          # Date et heure de retour prévue (affiché uniquement si absence active)
+          - type: conditional
+            conditions:
+              - entity: input_boolean.chauffage_mode_absence_forcee
+                state: "on"
+            card:
+              type: entities
+              show_header_toggle: false
+              entities:
+                - entity: input_datetime.chauffage_retour_prevu
+                  name: Date/Heure de retour (relance auto -3h)
+                  icon: mdi:calendar-clock
+
           # Diagnostics principaux
           - type: horizontal-stack
             cards:
@@ -354,7 +442,7 @@ views:
             square: false
             cards:
               - type: custom:mushroom-entity-card
-                entity: sensor.vitrocrossal_allumages_jour_2
+                entity: sensor.vitrocrossal_allumages_jour
                 name: Démarrages Jour
                 icon: mdi:fire
                 icon_color: deep-orange
@@ -440,6 +528,48 @@ views:
                 name: Flamme Brûleur
               - entity: sensor.vitrocrossal_bruleur_temps_ecs_jour
                 name: Durée de chauffe ECS du jour
+
+          # Sérénité Chauffage - Auto-Tuning Zéro-Intervention
+          - type: custom:mushroom-template-card
+            primary: "Régulation Autonome : {{ states('sensor.statut_chauffage_global') }}"
+            secondary: "Pente {{ states('number.vitrocrossal_300_cu3a_heating_curve_slope') }} (auto-adaptée) • Shift +{{ states('number.vitrocrossal_300_cu3a_heating_curve_shift') }} • Départ {{ states('sensor.vitrocrossal_300_cu3a_supply_temperature') }}°C"
+            icon: >-
+              {% if is_state('binary_sensor.vitrocrossal_300_cu3a_dhw_charging', 'on') %}
+                mdi:water-boiler
+              {% elif 'Relance' in states('sensor.statut_chauffage_global') %}
+                mdi:rocket-launch
+              {% else %}
+                mdi:leaf
+              {% endif %}
+            icon_color: >-
+              {% if is_state('binary_sensor.vitrocrossal_300_cu3a_dhw_charging', 'on') %}
+                blue
+              {% elif 'Relance' in states('sensor.statut_chauffage_global') %}
+                deep-orange
+              {% else %}
+                green
+              {% endif %}
+            layout: horizontal
+            multiline_secondary: true
+
+          - type: custom:mushroom-chips-card
+            chips:
+              - type: entity
+                entity: input_boolean.chauffage_mode_absence_forcee
+                icon: mdi:bag-suitcase
+                content_info: name
+              - type: entity
+                entity: input_boolean.heating_curve_autotuning_enabled
+                icon: mdi:tune-vertical
+                content_info: name
+              - type: template
+                content: "Condensation : {{ states('sensor.vitrocrossal_efficacite_condensation') }}"
+                icon: mdi:water-percent
+                icon_color: green
+              - type: template
+                content: "Allumages/h : {{ states('sensor.vitrocrossal_allumages_derniere_heure') }}"
+                icon: mdi:fire
+                icon_color: amber
 
           # Guide & Conseil Dynamique Loi d'Eau
           - type: custom:mushroom-template-card

@@ -100,7 +100,12 @@ browser_mod:
               template:
                 - boost_timer
               tap_action:
-                action: call-service
+                action: >
+                  [[[
+                    const h = new Date().getHours();
+                    if (h >= 19 && h < 23) return 'none';
+                    return 'call-service';
+                  ]]]
                 service: script.hot_water_boost_1h
               hold_action:
                 action: call-service
@@ -112,15 +117,17 @@ browser_mod:
               update_timer: 1s
               state_display: >
                 [[[ 
+                  const h = new Date().getHours();
+                  if (h >= 19 && h < 23) return 'En cours (19h-23h)';
                   if (!entity) return '';
                   if (entity.state !== 'active') return '1h';
                   const finishesAt = entity.attributes.finishes_at;
                   if (!finishesAt) return entity.attributes.remaining || 'En cours';
                   const diff = Math.max(0, Math.floor((new Date(finishesAt) - new Date()) / 1000));
-                  const h = String(Math.floor(diff / 3600)).padStart(2, '0');
+                  const hours = String(Math.floor(diff / 3600)).padStart(2, '0');
                   const m = String(Math.floor((diff % 3600) / 60)).padStart(2, '0');
                   const s = String(diff % 60).padStart(2, '0');
-                  return `${h}:${m}:${s}`;
+                  return `${hours}:${m}:${s}`;
                 ]]]
             - type: custom:button-card
               entity: script.home_arrive

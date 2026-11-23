@@ -15,6 +15,7 @@ Ce document définit le contrat d'interface, les accès et le cahier des charges
   - Chambre : Tête Zigbee Sonoff TRV (`climate.thermostat1`) débridée à +2°C en demande pour garder le clapet ouvert à 100%, sonde murale Sonoff (`sensor.thermo_1_temperature`).
   - Salon : Sonde murale (`sensor.thermo_2_temperature`).
   - Hystérésis Schmitt Trigger : 0.5°C pour éliminer les courts-cycles.
+- **Bouclage sanitaire :** Aucun bouclage d'eau chaude sanitaire (recirculation) n'est installé dans la maison. L'entité `binary_sensor.vitrocrossal_300_cu3a_dhw_circulation_pump` correspond à un relais interne Vitotronic non raccordé et **doit être totalement ignorée** dans les analyses de consommation et de fonctionnement.
 
 ---
 
@@ -56,7 +57,7 @@ from(bucket: "heating")
   |> filter(fn: (r) => r["entity_id"] == "sensor.heating_condensing_ratio" 
                     or r["entity_id"] == "sensor.vitrocrossal_duree_moyenne_cycle"
                     or r["entity_id"] == "sensor.heating_short_cycles"
-                    or r["entity_id"] == "sensor.vitrocrossal_allumages_jour_2")
+                    or r["entity_id"] == "sensor.vitrocrossal_allumages_jour")
   |> mean()
 ```
 
