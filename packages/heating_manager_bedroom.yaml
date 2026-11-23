@@ -215,6 +215,8 @@ automation:
           - timer.aeration_chambre
           - timer.aeration_salon
           - binary_sensor.vitrocrossal_300_cu3a_dhw_charging
+          - binary_sensor.vitrocrossal_300_cu3a_burner
+          - binary_sensor.vitrocrossal_300_cu3a_frost_protection
       - platform: time_pattern
         minutes: "/10"
       - platform: homeassistant
@@ -413,9 +415,11 @@ automation:
             }}
           thermostat1_target_desired: >-
             {% set h = now().hour + (now().minute / 60) %}
+            {% set boiler_firing = is_state('binary_sensor.vitrocrossal_300_cu3a_burner', 'on') or is_state('binary_sensor.vitrocrossal_300_cu3a_frost_protection', 'on') %}
             {% if bedroom_needs_heat %}
               {{ (bedroom_target | float) + 2.0 }}
-            {% elif is_heating_now and short_cycle_detected and (8.0 <= h < 21.5) and (bedroom_temp < 18.5) %}
+            {# Urgence hydraulique Anti-Court-Cycle : si le brûleur tourne ou court-cycle détecté (même en protection antigel), ouvrir le puits thermique pour évacuer les 4.5 kW #}
+            {% elif (is_heating_now or boiler_firing) and short_cycle_detected and (8.0 <= h < 21.5) and (bedroom_temp < 18.5) and not is_away %}
               19.5
             {% elif (is_heating_now or (desired_vicare_mode == 'forcedNormal' and can_change_vicare_mode)) and salon_needs_heat and (8.0 <= h < 21.5) and (bedroom_temp < 18.5) and not is_away %}
               19.0
