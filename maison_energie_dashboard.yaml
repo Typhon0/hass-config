@@ -609,7 +609,7 @@ views:
                 name: Pente courbe (Loi d'eau)
               - entity: number.vitrocrossal_300_cu3a_heating_curve_shift
                 name: Parallèle courbe (°C)
-              - entity: number.vitrocrossal_300_cu3a_comfort_temperature
+              - entity: number.vitrocrossal_300_cu3a_normal_temperature
                 name: Consigne Confort (°C)
               - entity: number.vitrocrossal_300_cu3a_reduced_temperature
                 name: Consigne Réduit (°C)

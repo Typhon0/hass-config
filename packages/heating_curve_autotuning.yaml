@@ -279,12 +279,16 @@ automation:
     mode: single
     trigger:
       - platform: time
-        at: "04:00:00"
+        at: "20:30:00"
 
     condition:
       - condition: state
         entity_id: input_boolean.heating_curve_autotuning_enabled
         state: "on"
+      # Évaluer uniquement en présence en fin de plage confort (évite le faux positif d'inertie pierre à 4h du matin sur abaissement 17°C)
+      - condition: numeric_state
+        entity_id: zone.home
+        above: 0
       # Ne s'active que si grand froid extérieur (<= 3.5°C)
       - condition: numeric_state
         entity_id: sensor.vitrocrossal_300_cu3a_outside_temperature
@@ -309,10 +313,10 @@ automation:
           # Pas plus d'un ajustement toutes les 20h
           can_adjust_slope: "{{ seconds_since_slope_change | float(99999) >= 72000 }}"
 
-          # Déficit persistant à 4h du matin malgré la chauffe nocturne
-          needs_slope_increase: "{{ (salon_target - salon_temp) >= 0.8 }}"
-          # Surchauffe nocturne excessive
-          needs_slope_decrease: "{{ salon_temp >= (salon_target + 0.8) }}"
+          # Déficit persistant en fin de journée confort malgré la chauffe continue
+          needs_slope_increase: "{{ (salon_target >= 18.5) and ((salon_target - salon_temp) >= 0.8) }}"
+          # Surchauffe réelle uniquement sur consigne confort (>= 18.5°C)
+          needs_slope_decrease: "{{ (salon_target >= 18.5) and (salon_temp >= (salon_target + 0.8)) }}"
 
       - choose:
           # Hausse de la pente si déficit persistant par grand froid (plafonné à 1.3)

@@ -1164,6 +1164,41 @@ automation:
             {% if is_state('binary_sensor.thermostat1_valve_alarm', 'on') %}Alarme clapet/moteur détectée. {% endif %}
             Le radiateur risque de rester bloqué et de ne pas chauffer la chambre !
 
+  - alias: "Synchronisation Sonde Externe Vanne Chambre"
+    id: sync_sonde_externe_vanne_chambre
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: sensor.thermo_1_temperature
+      - platform: time_pattern
+        minutes: "/30"
+      - platform: homeassistant
+        event: start
+    condition:
+      - condition: state
+        entity_id: select.thermostat1_sensor
+        state: "external"
+      - condition: template
+        value_template: "{{ states('sensor.thermo_1_temperature') not in ['unknown', 'unavailable', 'none', ''] }}"
+    action:
+      - variables:
+          room_temp_rounded: "{{ (states('sensor.thermo_1_temperature') | float(17)) | round(0) | int }}"
+          ext_input_raw: "{{ states('number.thermostat1_external_temperature_input') }}"
+          needs_sync: >-
+            {{
+              ext_input_raw in ['unknown', 'unavailable', 'none', '']
+              or ((ext_input_raw | float(0)) - (room_temp_rounded | float)) | abs >= 1
+            }}
+      - if:
+          - condition: template
+            value_template: "{{ needs_sync and (0 <= room_temp_rounded <= 55) }}"
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.thermostat1_external_temperature_input
+            data:
+              value: "{{ room_temp_rounded }}"
+
 template:
   - sensor:
       - name: Chauffage Statut
