@@ -144,6 +144,20 @@ sensor:
 template:
   - trigger:
       - platform: time
+        at: "23:59:45"
+    sensor:
+      - name: "Gaz kWh J-3"
+        unique_id: gaz_kwh_j_minus_3
+        icon: mdi:history
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state: "{{ states('sensor.gaz_kwh_avant_hier') | float(0) }}"
+        attributes:
+          source: "Télémétrie mesurée Vitrocrossal (24h J-3 pour recalage GRDF)"
+          date_capture: "{{ (now() - timedelta(days=2)).strftime('%Y-%m-%d') }}"
+
+  - trigger:
+      - platform: time
         at: "23:59:50"
     sensor:
       - name: "Gaz kWh avant-hier"
@@ -193,10 +207,11 @@ template:
           {% set total_h = states('sensor.vitrocrossal_bruleur_temps_total_jour') | float(0) %}
           {% set dhw_h = states('sensor.vitrocrossal_bruleur_temps_ecs_jour') | float(0) %}
           {% set heat_h = [0, (total_h - dhw_h)] | max %}
-          {# Modélisation physique calibrée Vitrocrossal : Chauffage effectif (8.0 kW PCS) + ECS pleine puissance (23.6 kW PCS) #}
-          {{ ((heat_h * 8.0) + (dhw_h * 23.6)) | round(1) }}
+          {% set starts = states('sensor.vitrocrossal_allumages_jour') | int(0) %}
+          {# Modélisation physique calibrée GRDF (20-22/11) : 7.5 kW croisière chauffage + 0.22 kWh/allumage + 20.5 kW moyen ECS #}
+          {{ ((heat_h * 7.5) + (starts * 0.22) + (dhw_h * 20.5)) | round(1) }}
         attributes:
-          source: "Télémétrie directe Vitrocrossal (8.0 kW Chauffage / 23.6 kW ECS PCS)"
+          source: "Télémétrie calibrée GRDF (7.5 kW Chauffage + 0.22 kWh/start + 20.5 kW ECS)"
           heures_bruleur_total: "{{ states('sensor.vitrocrossal_bruleur_temps_total_jour') }}"
           heures_bruleur_chauffage: >
             {{ ([0, ((states('sensor.vitrocrossal_bruleur_temps_total_jour') | float(0)) - (states('sensor.vitrocrossal_bruleur_temps_ecs_jour') | float(0)))] | max) | round(2) }}
@@ -319,12 +334,15 @@ template:
           {% if date_str in ['unknown', 'unavailable', 'None', ''] %}
             Inconnu
           {% else %}
-            {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
-            {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
-            {% if date_str == hier_str %}
+            {% set d1 = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
+            {% set d2 = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
+            {% set d3 = (now() - timedelta(days=3)).strftime('%d/%m/%Y') %}
+            {% if date_str == d1 %}
               J-1 (Hier)
-            {% elif date_str == avant_hier_str %}
+            {% elif date_str == d2 %}
               J-2 (Avant-hier)
+            {% elif date_str == d3 %}
+              J-3 (Délai GRDF normal)
             {% else %}
               Décalage {{ date_str }}
             {% endif %}
@@ -333,6 +351,7 @@ template:
           date_officielle: "{{ states('sensor.gaz_officiel_dernier_jour_date') }}"
           est_hier: "{{ states('sensor.gaz_officiel_dernier_jour_date') == (now() - timedelta(days=1)).strftime('%d/%m/%Y') }}"
           est_avant_hier: "{{ states('sensor.gaz_officiel_dernier_jour_date') == (now() - timedelta(days=2)).strftime('%d/%m/%Y') }}"
+          est_j_moins_3: "{{ states('sensor.gaz_officiel_dernier_jour_date') == (now() - timedelta(days=3)).strftime('%d/%m/%Y') }}"
           kwh_gazpar: "{{ states('sensor.gaz_officiel_dernier_jour_kwh') }}"
 
       - name: "Gaz officiel écart télémétrie"
@@ -341,22 +360,24 @@ template:
         unit_of_measurement: "kWh"
         availability: >
           {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
-          {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
-          {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
-          {% set telem_ok = (date_gz == hier_str and states('sensor.gaz_kwh_hier') not in ['unavailable', 'unknown', 'None', '']) or
-                            (date_gz == avant_hier_str and states('sensor.gaz_kwh_avant_hier') not in ['unavailable', 'unknown', 'None', '']) %}
-          {{ telem_ok and (states('sensor.gaz_officiel_dernier_jour_kwh') | float(0)) > 0 }}
+          {% set map = {
+            (now() - timedelta(days=1)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_hier',
+            (now() - timedelta(days=2)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_avant_hier',
+            (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_moins_3'
+          } %}
+          {% set target_ent = map.get(date_gz) %}
+          {{ target_ent is not none and states(target_ent) not in ['unavailable', 'unknown', 'None', ''] and (states('sensor.gaz_officiel_dernier_jour_kwh') | float(0)) > 0 }}
         state: >
           {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
           {% set kwh_gz = states('sensor.gaz_officiel_dernier_jour_kwh') | float(0) %}
-          {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
-          {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
-          {% if date_gz == hier_str %}
-            {% set kwh_telem = states('sensor.gaz_kwh_hier') | float(0) %}
-            {{ (kwh_telem - kwh_gz) | round(1) }}
-          {% elif date_gz == avant_hier_str %}
-            {% set kwh_telem = states('sensor.gaz_kwh_avant_hier') | float(0) %}
-            {{ (kwh_telem - kwh_gz) | round(1) }}
+          {% set map = {
+            (now() - timedelta(days=1)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_hier',
+            (now() - timedelta(days=2)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_avant_hier',
+            (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_moins_3'
+          } %}
+          {% set target_ent = map.get(date_gz) %}
+          {% if target_ent is not none %}
+            {{ ((states(target_ent) | float(0)) - kwh_gz) | round(1) }}
           {% else %}
             0.0
           {% endif %}
@@ -365,26 +386,21 @@ template:
           kwh_gazpar: "{{ states('sensor.gaz_officiel_dernier_jour_kwh') }}"
           kwh_telemetrie: >
             {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
-            {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
-            {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
-            {% if date_gz == hier_str %}
-              {{ states('sensor.gaz_kwh_hier') }}
-            {% elif date_gz == avant_hier_str %}
-              {{ states('sensor.gaz_kwh_avant_hier') }}
-            {% else %}
-              Inconnu
-            {% endif %}
+            {% set map = {
+              (now() - timedelta(days=1)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_hier',
+              (now() - timedelta(days=2)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_avant_hier',
+              (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_moins_3'
+            } %}
+            {% set target_ent = map.get(date_gz) %}
+            {{ states(target_ent) if target_ent is not none else 'Inconnu' }}
           statut_reconciliation: >
             {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
-            {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
-            {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
-            {% if date_gz == hier_str %}
-              Comparé sur J-1 (Hier)
-            {% elif date_gz == avant_hier_str %}
-              Comparé sur J-2 (Avant-hier)
-            {% else %}
-              Décalage GRDF > 2 jours
-            {% endif %}
+            {% set labels = {
+              (now() - timedelta(days=1)).strftime('%d/%m/%Y'): 'Comparé sur J-1 (Hier)',
+              (now() - timedelta(days=2)).strftime('%d/%m/%Y'): 'Comparé sur J-2 (Avant-hier)',
+              (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'Comparé sur J-3 (Délai GRDF)'
+            } %}
+            {{ labels.get(date_gz, 'Décalage GRDF > 3 jours') }}
           ecart_pourcentage: >
             {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
             {% set kwh_gz = states('sensor.gaz_officiel_dernier_jour_kwh') | float(0) %}
@@ -582,8 +598,9 @@ template:
           {% set total_h = states('sensor.vitrocrossal_bruleur_temps_total_jour') | float(0) %}
           {% set dhw_h = states('sensor.vitrocrossal_bruleur_temps_ecs_jour') | float(0) %}
           {% set heat_h = [0, (total_h - dhw_h)] | max %}
-          {% set e_dhw = dhw_h * 23.6 %}
-          {% set e_heat = heat_h * 8.0 %}
+          {% set starts = states('sensor.vitrocrossal_allumages_jour') | int(0) %}
+          {% set e_dhw = dhw_h * 20.5 %}
+          {% set e_heat = (heat_h * 7.5) + (starts * 0.22) %}
           {% set e_total = e_dhw + e_heat %}
           {% if e_total > 0 %}
             {{ ((e_dhw / e_total) * 100) | round(1) }}
