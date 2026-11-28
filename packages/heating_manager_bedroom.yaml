@@ -400,8 +400,6 @@ automation:
               {{ seconds_since_change | float(9999) >= min_off }}
             {% endif %}
 
-          # Consigne TRV chambre :
-          # 1. En demande chambre : débridée (+2°C) pour garder le clapet 100% ouvert
           # Consigne TRV chambre (pilotée 100% par la sonde murale sensor.thermo_1_temperature) :
           # La sonde interne de la vanne lit +2 à +4°C au-dessus de la pièce près du radiateur (ex. 20.7°C pour 18.6°C réel).
           # On pilote donc le TRV comme un actionneur pur : 25.0°C = ouverture franche 100%, (cible - 2°C) = fermeture franche.
@@ -1128,8 +1126,8 @@ automation:
     mode: single
     trigger:
       - platform: numeric_state
-        entity_id: sensor.thermostat1_battery
-        below: 20
+        entity_id: sensor.thermostat1_voltage
+        below: 2350
       - platform: state
         entity_id: binary_sensor.thermostat1_valve_alarm
         to: "on"
@@ -1144,8 +1142,8 @@ automation:
       - condition: or
         conditions:
           - condition: numeric_state
-            entity_id: sensor.thermostat1_battery
-            below: 20
+            entity_id: sensor.thermostat1_voltage
+            below: 2350
           - condition: state
             entity_id: binary_sensor.thermostat1_valve_alarm
             state: "on"
@@ -1157,7 +1155,7 @@ automation:
         data:
           title: "🪫 Alerte Vanne Chambre (Thermostat1)"
           message: >-
-            Attention : {% if (states('sensor.thermostat1_battery') | int(100)) < 20 %}Piles faibles ({{ states('sensor.thermostat1_battery') }}%). {% endif %}
+            Attention : {% if (states('sensor.thermostat1_voltage') | int(3000)) < 2350 %}Tension piles faible ({{ states('sensor.thermostat1_voltage') }} mV). {% endif %}
             {% if is_state('binary_sensor.thermostat1_calibrated', 'off') %}Perte de calibration / vanne non fonctionnelle. {% endif %}
             {% if is_state('binary_sensor.thermostat1_valve_alarm', 'on') %}Alarme clapet/moteur détectée. {% endif %}
             Le radiateur risque de rester bloqué et de ne pas chauffer la chambre !
