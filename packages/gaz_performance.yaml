@@ -363,7 +363,7 @@ template:
           {% set map = {
             (now() - timedelta(days=1)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_hier',
             (now() - timedelta(days=2)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_avant_hier',
-            (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_moins_3'
+            (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_3'
           } %}
           {% set target_ent = map.get(date_gz) %}
           {{ target_ent is not none and states(target_ent) not in ['unavailable', 'unknown', 'None', ''] and (states('sensor.gaz_officiel_dernier_jour_kwh') | float(0)) > 0 }}
@@ -373,7 +373,7 @@ template:
           {% set map = {
             (now() - timedelta(days=1)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_hier',
             (now() - timedelta(days=2)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_avant_hier',
-            (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_moins_3'
+            (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_3'
           } %}
           {% set target_ent = map.get(date_gz) %}
           {% if target_ent is not none %}
@@ -389,7 +389,7 @@ template:
             {% set map = {
               (now() - timedelta(days=1)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_hier',
               (now() - timedelta(days=2)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_avant_hier',
-              (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_moins_3'
+              (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_3'
             } %}
             {% set target_ent = map.get(date_gz) %}
             {{ states(target_ent) if target_ent is not none else 'Inconnu' }}
@@ -404,9 +404,13 @@ template:
           ecart_pourcentage: >
             {% set date_gz = states('sensor.gaz_officiel_dernier_jour_date') %}
             {% set kwh_gz = states('sensor.gaz_officiel_dernier_jour_kwh') | float(0) %}
-            {% set hier_str = (now() - timedelta(days=1)).strftime('%d/%m/%Y') %}
-            {% set avant_hier_str = (now() - timedelta(days=2)).strftime('%d/%m/%Y') %}
-            {% set kwh_telem = (states('sensor.gaz_kwh_hier') | float(0)) if date_gz == hier_str else ((states('sensor.gaz_kwh_avant_hier') | float(0)) if date_gz == avant_hier_str else 0) %}
+            {% set map = {
+              (now() - timedelta(days=1)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_hier',
+              (now() - timedelta(days=2)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_avant_hier',
+              (now() - timedelta(days=3)).strftime('%d/%m/%Y'): 'sensor.gaz_kwh_j_3'
+            } %}
+            {% set target_ent = map.get(date_gz) %}
+            {% set kwh_telem = states(target_ent) | float(0) if target_ent is not none else 0 %}
             {% if kwh_gz > 0 and kwh_telem > 0 %}
               {{ (((kwh_telem - kwh_gz) / kwh_gz) * 100) | round(1) }} %
             {% else %}
