@@ -47,15 +47,10 @@ lancer_le_mode_console:
 boost_eau_chaude_2_douches:
   alias: Boost eau chaude (2 douches)
   description: Relaye vers le gestionnaire officiel de boost ECS (chauffage forcé 50°C avec minuterie résiliente).
+  mode: single
   sequence:
   - action: script.hot_water_boost_1h
     data: {}
-    data:
-      title: Boost ECS termine
-      message: Fin du forcage. L'automatisation principale reprend la main.
-    enabled: false
-  mode: single
-  description: ''
 
 home_leave:
   alias: Absence

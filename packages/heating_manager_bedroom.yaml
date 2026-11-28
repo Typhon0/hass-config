@@ -149,7 +149,7 @@ script:
     alias: Hot Water Boost 1h
     mode: restart
     sequence:
-      # Empêcher le déclenchement pendant la plage habituelle de chauffe ECS (19h - 23h)
+      # Empêcher le déclenchement pendant la plage habituelle de chauffe ECS (19h - 22h)
       - choose:
           - conditions:
               - condition: time
@@ -159,8 +159,8 @@ script:
               - action: notify.mobile_app_iphone_de_loic
                 data:
                   title: "Boost ECS non requis"
-                  message: "Le ballon d'eau chaude est déjà en chauffe programmée (plage habituelle 19h-23h)."
-              - stop: "Plage habituelle ECS active (19h-23h)"
+                  message: "Le ballon d'eau chaude est déjà en chauffe programmée (plage habituelle 19h-22h)."
+              - stop: "Plage habituelle ECS active (19h-22h)"
 
       - if:
           - condition: state
@@ -217,7 +217,6 @@ automation:
           - schedule.schedule_chauffage_salon
           - sensor.thermo_1_temperature
           - sensor.thermo_2_temperature
-          - sensor.nilvange_cloud_cover
           - timer.aeration_chambre
           - timer.aeration_salon
           - binary_sensor.vitrocrossal_300_cu3a_dhw_charging
@@ -404,8 +403,10 @@ automation:
             }}
 
           can_change_vicare_mode: >-
-            {% if is_away %}
+            {% if absence_forcee %}
               true
+            {% elif is_away %}
+              {{ seconds_since_change | float(9999) >= 600 }}
             {% elif is_heating_now and desired_vicare_mode == 'dhw' %}
               {# Pour couper le chauffage, attendre au moins 15 min (900s) de chauffe continue #}
               {{ seconds_since_change | float(9999) >= 900 }}
@@ -697,7 +698,7 @@ automation:
               10
             {% else %}
               {% set h = now().hour %}
-              {{ 50 if (19 <= h < 23) else 10 }}
+              {{ 50 if (19 <= h < 22) else 10 }}
             {% endif %}
 
       - action: water_heater.set_temperature
@@ -806,11 +807,8 @@ automation:
           someone_home: "{{ states('zone.home') | int(0) > 0 }}"
           empty_since: "{{ states('input_datetime.house_empty_since') }}"
           away_hours: >-
-            {{
-              ((as_timestamp(now()) - as_timestamp(empty_since)) / 3600)
-              if (not someone_home and empty_since not in ['unknown', 'unavailable', 'none', ''])
-              else 0
-            }}
+            {% set ts = as_timestamp(empty_since) if empty_since not in ['unknown', 'unavailable', 'none', ''] else 0 %}
+            {{ ((as_timestamp(now()) - ts) / 3600) if (not someone_home and ts > 1600000000) else 0 }}
           is_weekend: "{{ now().weekday() in [4, 5, 6] }}"
           retour_prevu: "{{ states('input_datetime.chauffage_retour_prevu') }}"
           retour_imminent: >-
