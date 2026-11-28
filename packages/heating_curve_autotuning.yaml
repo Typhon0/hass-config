@@ -213,33 +213,39 @@ automation:
             {{ (as_timestamp(now()) - as_timestamp(last_dhw)) if last_dhw is defined else 9999 }}
           post_ecs_cooldown: "{{ supply_temp > 52 and (seconds_since_dhw | float(9999) < 900) }}"
 
-          # Relance Boost (+4 a +6) : actif dès que le salon a du retard (< cible ou écart >= 0.4°C)
-          # ou dès qu'un court-cycle est détecté pour réhausser l'eau à 46°C et dissiper les 4 kW
+          # Relance Boost (+4 à +6) : actif uniquement si déficit >= 0.5°C (< 18.5°C salon) ou court-cycle
           # Bloqué temporairement si le corps de chauffe est saturé de calories post-charge ECS (> 52°C)
           needs_boost: >-
             {{
               is_heating
               and not post_ecs_cooldown
               and (
-                (salon_temp < salon_target)
-                or (salon_target - salon_temp >= 0.4)
-                or (chambre_target - chambre_temp >= 0.8)
+                ((salon_target - salon_temp) >= 0.5)
+                or ((chambre_target - chambre_temp) >= 0.8)
                 or (starts_last_hour >= 5)
                 or is_state('sensor.vitrocrossal_statut_cycle', '🔴 Court-cycle détecté')
               )
             }}
 
-          # En mi-saison avec macro-cyclage, maintenir le Shift a +6 pour que chaque allumage dispose directement d eau a 48-52°C.
-          # Le retour a shift_eco (+2) n intervient qu en absence prolongee forcee (vacances/week-end) ou hors saison (T ext > 16°C).
+          # Croisière modérée (+3 sous 3°C, +4 en mi-saison) dès que le salon approche sa consigne (>= cible - 0.5°C) sans court-cycle
+          # Retour au plancher Eco (+2) en absence forcée ou hors saison (T ext > 16°C)
           can_eco: >-
             {{
               is_state('input_boolean.chauffage_mode_absence_forcee', 'on')
               or (outside_temp > 16.0)
             }}
+          shift_cruise: "{{ 3 if outside_temp <= 3.0 else 4 }}"
+          can_cruise: >-
+            {{
+              is_heating
+              and not can_eco
+              and not needs_boost
+              and (salon_temp >= (salon_target - 0.5))
+            }}
 
       # Gestion du Shift par choose exclusif (sécurité anti-double appel ViCare)
       - choose:
-          # 1. Passage en Relance Boost (+4)
+          # 1. Passage en Relance Boost (+4 ou +6)
           - conditions:
               - condition: template
                 value_template: "{{ needs_boost and (shift_current < shift_boost_max) and can_change }}"
@@ -255,7 +261,23 @@ automation:
                 data:
                   timestamp: "{{ now().timestamp() }}"
 
-          # 2. Retour en Croisière Éco (+2) dès 18.7°C
+          # 2. Passage en Croisière Condensation (+3 / +4) pour éviter la surchauffe du salon
+          - conditions:
+              - condition: template
+                value_template: "{{ can_cruise and (shift_current != shift_cruise) and can_change }}"
+            sequence:
+              - action: number.set_value
+                target:
+                  entity_id: number.vitrocrossal_300_cu3a_heating_curve_shift
+                data:
+                  value: "{{ shift_cruise }}"
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.heating_curve_last_shift_change
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+
+          # 3. Retour en Éco (+2) en absence prolongée ou hors saison
           - conditions:
               - condition: template
                 value_template: "{{ can_eco and (shift_current > shift_eco) and can_change }}"
