@@ -138,21 +138,23 @@ L'automatisation principale est localisée dans [`packages/heating_manager_bedro
 ### A. Consignes Cibles par Pièce
 
 1. **Chambre (sous toiture mal isolée) :**
-   - **Mode Sommeil** (22h00 – 09h00, `schedule.schedule_chauffage_chambre` actif ET présence) : `17.0°C` (réglable via `input_number.heating_chambre_sleep`).
-   - **Mode Éco / Absence** (09h00 – 22h00 ou `zone.home == 0`) : `16.0°C` (`input_number.heating_chambre_eco`) avec déclenchement sous `15.6°C` (deadband 0.4°C).
+   - **Mode Sommeil** (23h59 – 08h00, `schedule.schedule_chauffage_chambre` actif ET présence) : `17.0°C` (réglable via `input_number.heating_chambre_sleep`).
+   - **Mode Éco / Absence** (08h00 – 23h59 ou absence $\ge 2\text{h}$ / forcée) : `16.0°C` (`input_number.heating_chambre_eco`) avec déclenchement sous `15.6°C` (deadband 0.4°C).
+   - **Pilotage pur par sonde murale :** La vanne Aqara E1 (`climate.thermostat1`) est pilotée comme un actionneur pur (`25.0°C` ouvert à 100 % / `cible - 2°C` fermé) d'après `sensor.thermo_1_temperature` uniquement.
 
 2. **Salon :**
-   - **Sortie Courte (< 4h, ex: muscu, courses)** (`zone.home == 0` et durée < 4h) : `18.0°C` (`input_number.heating_salon_away_short`) pour préserver l'inertie des 30 tonnes de pierre de Jaumont tout en éliminant les relances brûleur intempestives.
-   - **Absence Prolongée (>= 4h, ex: journée complète)** (`zone.home == 0` et durée >= 4h) : `16.0°C` (`input_number.heating_salon_away`) avec déclenchement sous `15.5°C` (hystérésis 0.5°C).
-   - **Absence Prolongée Forcée (Week-end / Vacances / Nuitée)** : Déclenchable manuellement à tout moment via l'interrupteur `input_boolean.chauffage_mode_absence_forcee` sur le dashboard **Énergie & Maison** (vues Gaz & Chaudière).
-     - **Actions immédiates :** Abaissement salon à `16.0°C`, chambre à `16.0°C`, coupure immédiate de la chauffe ECS (cible ballon à `10°C`).
-     - **Préchauffage intelligent :** Sélecteur optionnel de date/heure de retour (`input_datetime.chauffage_retour_prevu`) relançant automatiquement le chauffage **3 heures avant** l'arrivée pour vaincre l'inertie de la pierre de Jaumont.
-     - **Désactivation de sécurité :** Dès le retour physique au domicile (`zone.home > 0`), le mode est automatiquement désactivé avec reprise immédiate du planning de confort et du créneau ECS (19h-23h).
+   - **Sortie Courte (< 2h, ex: muscu, courses)** (`zone.home == 0` et durée < 2h, hors absence forcée) : **Pas de coupure**, maintien sur la consigne normale pour préserver l'inertie des 30 tonnes de pierre de Jaumont et éviter toute surconsommation de relance.
+   - **Absence Moyenne (2h à 4h)** (`zone.home == 0` et `2h <= durée < 4h`) : `18.0°C` (`input_number.heating_salon_away_short`).
+   - **Absence Prolongée (>= 4h, ex: journée complète)** (`zone.home == 0` et durée >= 4h) : `16.0°C` (`input_number.heating_salon_away`).
+   - **Absence Prolongée Forcée (Week-end / Vacances / Longue absence prévue)** : Déclenchable manuellement à tout moment via l'interrupteur `input_boolean.chauffage_mode_absence_forcee` sur le dashboard **Énergie & Maison** (vues Gaz & Chaudière).
+     - **Actions immédiates :** Abaissement immédiat salon à `16.0°C`, chambre à `16.0°C`, coupure immédiate de la chauffe ECS (cible ballon à `10°C`).
+     - **Préchauffage intelligent :** Sélecteur optionnel de date/heure de retour (`input_datetime.chauffage_retour_prevu`) relançant réellement le chauffage confort **3 heures avant** l'arrivée (`retour_imminent_chauffage`) pour vaincre l'inertie de la pierre de Jaumont même avant votre arrivée physique.
+     - **Désactivation de sécurité :** Dès le retour physique au domicile (`zone.home > 0`), le mode est automatiquement désactivé avec reprise immédiate du planning de confort et du créneau ECS (`19h00–22h00`, sans rattrapage `06h00` en semaine).
      - **Notifications :** Alerte iPhone avec récapitulatif à l'activation et au retour.
    - **Jour (08h00 – 18h00)** : `19.0°C` (`input_number.heating_salon_day`).
-   - **Soir (18h00 – 00h00)** : `19.0°C` (`input_number.heating_salon_evening`).
-   - **Nuit (00h00 – 08h00)** : `17.0°C` (`input_number.heating_salon_night`).
-   - **Relance Dynamique Post-Absence** : Si salon a du retard ($\ge 0.4^\circ\text{C}$), consigne ViCare temporairement à `21.0°C` (eau à ~48-50°C) pour vaincre l'inertie de la pierre avant de repasser en croisière douce.
+   - **Soir (18h00 – 21h30)** : `19.0°C` (`input_number.heating_salon_evening`).
+   - **Nuit (21h30 – 08h00)** : `17.0°C` (`input_number.heating_salon_night`).
+   - **Relance Dynamique Anti-Surchauffe** : Impulsion `21.0°C` uniquement si déficit fort (`< 17.5°C`), `20.0°C` jusqu'à `18.4°C`, puis croisière douce `19.0°C` (`Shift +3/+4`) pour éviter l'overshoot en soirée.
 
 3. **Plancher Hors-Gel Sécurisé (Indépendant de l'occupation) :**
    - **Seuil absolu :** `8.0°C` (`frost_floor`). Si n'importe quelle pièce descend sous 8°C, la chaudière bascule immédiatement en `forcedNormal`, que la maison soit occupée ou vide.

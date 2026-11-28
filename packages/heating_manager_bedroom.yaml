@@ -212,6 +212,7 @@ automation:
         entity_id:
           - zone.home
           - input_boolean.chauffage_mode_absence_forcee
+          - input_datetime.chauffage_retour_prevu
           - schedule.schedule_chauffage_chambre
           - schedule.schedule_chauffage_salon
           - sensor.thermo_1_temperature
@@ -245,8 +246,13 @@ automation:
           away_duration_hours: >-
             {% set ts = as_timestamp(empty_since) if empty_since not in ['unknown', 'unavailable', 'none', ''] else 0 %}
             {{ ((as_timestamp(now()) - ts) / 3600) if (not someone_home and ts > 1600000000) else 0 }}
-          # Ignorer les sorties courtes (< 45 min) pour ne pas refroidir la pierre puis surconsommer en relance
-          is_away: "{{ absence_forcee or ((not someone_home) and (away_duration_hours >= 0.75)) }}"
+          retour_prevu_val: "{{ states('input_datetime.chauffage_retour_prevu') }}"
+          retour_imminent_chauffage: >-
+            {% set ts_ret = as_timestamp(retour_prevu_val) if retour_prevu_val not in ['unknown', 'unavailable', 'none', ''] else 0 %}
+            {% set diff = ts_ret - as_timestamp(now()) %}
+            {{ (not someone_home) and (ts_ret > 1600000000) and (0 < diff <= 10800) }}
+          # Ne PAS couper le chauffage pour les sorties <= 2h (< 2.0h) si absence non forcée ; préchauffer si retour prévu < 3h
+          is_away: "{{ absence_forcee or ((not someone_home) and (away_duration_hours >= 2.0) and (not retour_imminent_chauffage)) }}"
           outside_temp: "{{ states('sensor.vitrocrossal_300_cu3a_outside_temperature') | float(0) }}"
           bedroom_temp_ok: "{{ states('sensor.thermo_1_temperature') not in ['unknown', 'unavailable', 'none', ''] }}"
           salon_temp_ok: "{{ states('sensor.thermo_2_temperature') not in ['unknown', 'unavailable', 'none', ''] }}"
@@ -638,7 +644,7 @@ automation:
         data:
           title: "🏠 Fin du Mode Absence Prolongée"
           message: >-
-            Reprise de la régulation de confort. Consignes salon et chambre rétablies selon le planning et cycle ECS réactivé (19h-23h).
+            Reprise de la régulation de confort. Consignes salon et chambre rétablies selon le planning et cycle ECS réactivé (19h-22h).
 
   - alias: "Chauffage - Préchauffage Anticipé Avant Retour"
     id: chauffage_prechauffage_anticipe_avant_retour
@@ -1293,7 +1299,10 @@ template:
           {% set empty_since = states('input_datetime.house_empty_since') %}
           {% set ts = as_timestamp(empty_since) if empty_since not in ['unknown', 'unavailable', 'none', ''] else 0 %}
           {% set away_duration_hours = ((as_timestamp(now()) - ts) / 3600) if (not someone_home and ts > 1600000000) else 0 %}
-          {% set is_away = absence_forcee or ((not someone_home) and (away_duration_hours >= 0.75)) %}
+          {% set retour_prevu_val = states('input_datetime.chauffage_retour_prevu') %}
+          {% set ts_ret = as_timestamp(retour_prevu_val) if retour_prevu_val not in ['unknown', 'unavailable', 'none', ''] else 0 %}
+          {% set retour_imminent = (not someone_home) and (ts_ret > 1600000000) and (0 < (ts_ret - as_timestamp(now())) <= 10800) %}
+          {% set is_away = absence_forcee or ((not someone_home) and (away_duration_hours >= 2.0) and (not retour_imminent)) %}
           {% set salon_schedule_on = is_state('schedule.schedule_chauffage_salon', 'on') %}
           {% set h = now().hour + (now().minute / 60) %}
           {% if is_away %}
@@ -1323,7 +1332,10 @@ template:
           {% set empty_since = states('input_datetime.house_empty_since') %}
           {% set ts = as_timestamp(empty_since) if empty_since not in ['unknown', 'unavailable', 'none', ''] else 0 %}
           {% set away_duration_hours = ((as_timestamp(now()) - ts) / 3600) if (not someone_home and ts > 1600000000) else 0 %}
-          {% set is_away = absence_forcee or ((not someone_home) and (away_duration_hours >= 0.75)) %}
+          {% set retour_prevu_val = states('input_datetime.chauffage_retour_prevu') %}
+          {% set ts_ret = as_timestamp(retour_prevu_val) if retour_prevu_val not in ['unknown', 'unavailable', 'none', ''] else 0 %}
+          {% set retour_imminent = (not someone_home) and (ts_ret > 1600000000) and (0 < (ts_ret - as_timestamp(now())) <= 10800) %}
+          {% set is_away = absence_forcee or ((not someone_home) and (away_duration_hours >= 2.0) and (not retour_imminent)) %}
           {% set bedroom_schedule_on = is_state('schedule.schedule_chauffage_chambre', 'on') %}
           {% if (not is_away) and bedroom_schedule_on %}
             {{ states('input_number.heating_chambre_sleep') | float(17) }}
