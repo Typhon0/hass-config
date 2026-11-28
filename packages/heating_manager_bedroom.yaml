@@ -101,6 +101,11 @@ input_boolean:
     icon: mdi:water-boiler-alert
     initial: off
 
+  securite_vanne_chambre_bloquee:
+    name: "Sécurité Vanne Chambre Bloquée (Appel Suspendu)"
+    icon: mdi:valve-closed
+    initial: off
+
 input_datetime:
   vicare_last_mode_change:
     name: "Dernier changement de mode ViCare"
@@ -212,6 +217,7 @@ automation:
         entity_id:
           - zone.home
           - input_boolean.chauffage_mode_absence_forcee
+          - input_boolean.securite_vanne_chambre_bloquee
           - input_datetime.chauffage_retour_prevu
           - schedule.schedule_chauffage_chambre
           - schedule.schedule_chauffage_salon
@@ -334,13 +340,16 @@ automation:
           # --- Frost floor always active (8°C) ---
           # Away mode uses away targets (16°C) with hysteresis
           # Home mode uses normal targets with hysteresis
+          bedroom_valve_locked: "{{ is_state('input_boolean.securite_vanne_chambre_bloquee', 'on') }}"
           bedroom_needs_heat: >-
             {{
               bedroom_temp_ok
               and (not aeration_chambre_active)
               and (
-                ((not is_away) and bedroom_temp < (bedroom_cutoff | float))
-                or (is_away and bedroom_temp < (bedroom_away_cutoff | float))
+                ((not bedroom_valve_locked) and (
+                  ((not is_away) and bedroom_temp < (bedroom_cutoff | float))
+                  or (is_away and bedroom_temp < (bedroom_away_cutoff | float))
+                ))
                 or bedroom_temp < frost_floor
               )
             }}
@@ -1199,6 +1208,57 @@ automation:
             {% if is_state('binary_sensor.thermostat1_valve_alarm', 'on') %}Alarme clapet/moteur détectée. {% endif %}
             Le radiateur risque de rester bloqué et de ne pas chauffer la chambre !
 
+  - alias: "Sécurité - Détection Radiateur Chambre Bloqué"
+    id: securite_detection_radiateur_chambre_bloque
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.vanne_chambre_anomalie_debit
+        to: "on"
+        for:
+          minutes: 45
+    condition:
+      - condition: state
+        entity_id: input_boolean.securite_vanne_chambre_bloquee
+        state: "off"
+    action:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.securite_vanne_chambre_bloquee
+      - action: notify.mobile_app_iphone_de_loic
+        data:
+          title: "🚨 Radiateur Chambre Bloqué (Gaz Économisé)"
+          message: >-
+            Vanne chambre à {{ state_attr('climate.thermostat1', 'temperature') }}°C mais corps à {{ state_attr('climate.thermostat1', 'current_temperature') }}°C et chambre à {{ states('sensor.thermo_1_temperature') }}°C après 45 min de chauffe.
+            Appel chambre suspendu pour éviter de chauffer le RDC en boucle. Vérifiez les piles (NiMH) ou le pointeau !
+
+  - alias: "Sécurité - Réarmement Radiateur Chambre"
+    id: securite_rearmement_radiateur_chambre
+    mode: single
+    trigger:
+      - platform: numeric_state
+        entity_id: climate.thermostat1
+        attribute: current_temperature
+        above: 19.9
+      - platform: numeric_state
+        entity_id: sensor.thermo_1_temperature
+        above: 16.5
+      - platform: numeric_state
+        entity_id: sensor.thermostat1_battery
+        above: 30
+    condition:
+      - condition: state
+        entity_id: input_boolean.securite_vanne_chambre_bloquee
+        state: "on"
+    action:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.securite_vanne_chambre_bloquee
+      - action: notify.mobile_app_iphone_de_loic
+        data:
+          title: "✅ Radiateur Chambre Réarmé"
+          message: "Le radiateur de la chambre chauffe à nouveau (ou piles remplacées). Régulation automatique rétablie."
+
   - alias: "Synchronisation Sonde Externe Vanne Chambre"
     id: sync_sonde_externe_vanne_chambre
     mode: single
@@ -1340,3 +1400,21 @@ template:
           {% else %}
             {{ states('input_number.heating_chambre_eco') | float(16) }}
           {% endif %}
+
+  - binary_sensor:
+      - name: "Vanne Chambre Anomalie Débit"
+        unique_id: vanne_chambre_anomalie_debit
+        device_class: problem
+        state: >-
+          {% set trv_set = state_attr('climate.thermostat1', 'temperature') | float(0) %}
+          {% set trv_cur = state_attr('climate.thermostat1', 'current_temperature') | float(25) %}
+          {% set chb_t = states('sensor.thermo_1_temperature') | float(25) %}
+          {% set heating_on = is_state('climate.vitrocrossal_300_cu3a_heating', 'heat') or is_state_attr('climate.vitrocrossal_300_cu3a_heating', 'active_vicare_mode', 'forcedNormal') %}
+          {% set boiler_t = states('sensor.vitrocrossal_300_cu3a_boiler_temperature') | float(0) %}
+          {{
+            heating_on
+            and (trv_set >= 24.0)
+            and (boiler_t >= 40.0)
+            and (chb_t < 15.8)
+            and (trv_cur < 18.0)
+          }}
