@@ -227,8 +227,10 @@ automation:
               )
             }}
 
-          # Croisière modérée (+4) dès que le salon approche sa consigne (>= cible - 0.5°C) sans court-cycle
-          # (+3 en plein gel faisait plonger l'eau sous 45°C la nuit à consigne 17-18°C et provoquait des courts-cycles)
+          # Croisière dynamique selon la météo :
+          # - Grand froid (<= -4°C) : +3 (la pente 1.2 monte déjà l'eau > 53°C)
+          # - Hiver / mi-saison (-4°C à +16°C) : +4 (évite de descendre sous 45°C et évite les courts-cycles)
+          # - Bloquée la nuit (salon_target < 18.5) ou dès >= 3 allumages/h pour éviter le cumul abaissement nuit + baisse Shift
           # Retour au plancher Eco (+2) en absence forcée, absence auto >= 4h, ou hors saison (T ext > 16°C)
           empty_since: "{{ states('input_datetime.house_empty_since') }}"
           ts_empty: "{{ as_timestamp(empty_since) if empty_since not in ['unknown', 'unavailable', 'none', ''] else 0 }}"
@@ -239,12 +241,14 @@ automation:
               or (away_hours | float(0) >= 4.0)
               or (outside_temp > 16.0)
             }}
-          shift_cruise: 4
+          shift_cruise: "{{ 3 if outside_temp <= -4.0 else 4 }}"
           can_cruise: >-
             {{
               is_heating
               and not can_eco
               and not needs_boost
+              and (starts_last_hour < 3)
+              and (salon_target >= 18.5)
               and (salon_temp >= (salon_target - 0.5))
             }}
 
