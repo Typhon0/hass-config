@@ -227,7 +227,8 @@ automation:
               )
             }}
 
-          # Croisière modérée (+3 sous 3°C, +4 en mi-saison) dès que le salon approche sa consigne (>= cible - 0.5°C) sans court-cycle
+          # Croisière modérée (+4) dès que le salon approche sa consigne (>= cible - 0.5°C) sans court-cycle
+          # (+3 en plein gel faisait plonger l'eau sous 45°C la nuit à consigne 17-18°C et provoquait des courts-cycles)
           # Retour au plancher Eco (+2) en absence forcée, absence auto >= 4h, ou hors saison (T ext > 16°C)
           empty_since: "{{ states('input_datetime.house_empty_since') }}"
           ts_empty: "{{ as_timestamp(empty_since) if empty_since not in ['unknown', 'unavailable', 'none', ''] else 0 }}"
@@ -238,7 +239,7 @@ automation:
               or (away_hours | float(0) >= 4.0)
               or (outside_temp > 16.0)
             }}
-          shift_cruise: "{{ 3 if outside_temp <= 3.0 else 4 }}"
+          shift_cruise: 4
           can_cruise: >-
             {{
               is_heating
