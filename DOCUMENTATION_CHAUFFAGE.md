@@ -3,7 +3,7 @@
 > **Chaudière :** Viessmann Vitrocrossal 300 CU3A (Gaz à condensation au sol)  
 > **Gestionnaire domotique :** Home Assistant 2024+  
 > **Intégration :** ViCare (API Cloud Viessmann) & Zigbee (Vanne thermostatique)  
-> **Dernière mise à jour :** Octobre 2026
+> **Dernière mise à jour :** 29 Novembre 2026
 
 ---
 
@@ -38,11 +38,13 @@ flowchart TD
     end
 
     subgraph Home Assistant Core
-        HeatingManager["packages/heating_manager_bedroom.yaml<br>• Hystérésis dynamique 0.5°C<br>• Temps min chauffe 15 min<br>• Débridage vanne chambre (+2°C)<br>• Anti-légionelle 60°C dimanche"]
+        HeatingManager["packages/heating_manager_bedroom.yaml<br>• Hystérésis dynamique 0.4°C<br>• Temps min chauffe 15 min<br>• Actionneur TRV pur + sécurité blocage<br>• ECS 19h-22h + Anti-légionelle dimanche"]
+        AutoCurve["packages/heating_curve_autotuning.yaml<br>• Croisière météo +3 / +4 / +2<br>• Pente auto 20h30 (1.1–1.3)"]
         Telemetry["packages/vitrocrossal_telemetry.yaml<br>• Suivi allumages & durée cycle<br>• Efficacité condensation"]
     end
 
     Regul <-->|API ViCare Cloud| HeatingManager
+    Regul <-->|Loi d'eau auto| AutoCurve
     Chambre <-->|Zigbee / ZHA| HeatingManager
     Salon -->|Température ambiante| HeatingManager
     HeatingManager --> Telemetry
@@ -119,8 +121,8 @@ La température de l'eau envoyée dans les radiateurs est pilotée de manière *
 ### A. Architecture de Contrôle à Double Boucle
 | Boucle | Grandeur | Plage | Comportement physique |
 | :--- | :--- | :--- | :--- |
-| **Boucle Rapide** (Intra-journalière) | **Parallèle (Shift)** | `+2` à `+6` | **Relance Boost (+6)** en demi-saison si salon $< \text{cible}$ ou écart $\ge 0.4^\circ\text{C}$ (+4 si $T_{\text{ext}} \le 0^\circ\text{C}$). L'eau monte à $46-48^\circ\text{C}$ pour dissiper $\ge 4.2\text{ kW}$ sans court-cycle.<br>**Croisière Éco (+2)** atteinte dès que le salon atteint la consigne cible ($19.0^\circ\text{C}$) pour éviter tout dépassement et maximiser la condensation ($98\%$). |
-| **Boucle Lente** (Saisonnière) | **Pente (Slope)** | `1.10` à `1.30`<br>*(Nominal : `1.20`)* | Calibrée sur l'enveloppe en pierre de Jaumont. Auto-ajustement passif à 04h00 par pas de $\pm 0.1$ uniquement en cas de grand froid ($T_{\text{ext}} \le 3.5^\circ\text{C}$) avec notification push d'information sur iPhone. En demi-saison, la pente reste strictement verrouillée à 1.20. |
+| **Boucle Rapide** (Intra-journalière) | **Parallèle (Shift)** | `+2` à `+6` | **Relance Boost (+6)** en demi-saison si $T_{\text{ext}} > 3^\circ\text{C}$ et déficit $\ge 0.4^\circ\text{C}$ (**+4** si $T_{\text{ext}} \le 0^\circ\text{C}$, ou dès $\ge 5$ allumages/h).<br>**Croisière météo-adaptative** dès que le salon approche sa cible ($\ge \text{cible} - 0.5^\circ\text{C}$) en journée (`salon_target >= 18.5°C`) avec $< 3$ allumages/h : **`+3`** en très grand froid ($T_{\text{ext}} \le -4^\circ\text{C}$), **`+4`** entre $-4^\circ\text{C}$ et $+16^\circ\text{C}$ (bloquée la nuit pour éviter le cumul avec l'abaissement $17^\circ\text{C}$ et les courts-cycles sous $45^\circ\text{C}$).<br>**Plancher Éco (+2)** en absence forcée, absence auto $\ge 4\text{h}$ ou hors saison ($T_{\text{ext}} > 16^\circ\text{C}$). |
+| **Boucle Lente** (Saisonnière) | **Pente (Slope)** | `1.10` à `1.30`<br>*(Nominal : `1.20`)* | Calibrée sur l'enveloppe en pierre de Jaumont. Auto-ajustement passif à **20h30** (en présence et uniquement sur consigne confort $\ge 18.5^\circ\text{C}$) par pas de $\pm 0.1$ en cas de grand froid ($T_{\text{ext}} \le 3.5^\circ\text{C}$) avec notification push sur iPhone. En demi-saison, la pente reste strictement verrouillée. |
 
 ### B. Prise en compte de la Priorité Ballon ECS (200L) & Dissipation Douce Post-ECS
 Pendant la charge prioritaire du ballon sanitaire Vitocell 100 (`binary_sensor.vitrocrossal_300_cu3a_dhw_charging == 'on'`), Viessmann coupe le circulateur de chauffage. À la fin de la charge (corps de chauffe à 65-75°C), le chauffage bascule en circulation immédiate si la maison est en demande, mais l'impulsion boost ViCare à 21°C est strictement bloquée tant que $T_{\text{départ}} > 50^\circ\text{C}$ (consigne ambiante plafonnée à 19.0°C). Le circulateur diffuse ainsi les calories gratuites résiduelles dans les radiateurs en douceur sans allumer le brûleur en surchauffe locale.
@@ -192,23 +194,24 @@ Cela garantit que l'eau envoyée dans les radiateurs dispose de la puissance the
 
 ---
 
-## 5. Gestion de la Vanne Connectée & Anti-Étranglement
+## 5. Gestion de la Vanne Connectée, Puits Thermique & Sécurité Blocage
 
-Dans la chambre, le radiateur est équipé d'une tête thermostatique Zigbee [`climate.thermostat1`](file:///root/config/packages/heating_manager_bedroom.yaml#L260-L280) et la température de la pièce est mesurée par une sonde murale indépendante `sensor.thermo_1_temperature`.
+Dans la chambre, le radiateur est équipé d'une tête thermostatique Zigbee [`climate.thermostat1`](file:///root/config/packages/heating_manager_bedroom.yaml) (2 piles AA / NiMH) et la température de la pièce est mesurée par une sonde murale indépendante `sensor.thermo_1_temperature`.
 
 ### Le Problème Résolu (L'Étranglement Thermique) :
-Une tête thermostatique possède sa propre sonde interne située à quelques centimètres du corps en fonte/acier du radiateur. Lorsque la chaudière injectait de l'eau chaude, cette sonde locale montait immédiatement à 18°C-19°C. Comme la consigne transmise était de 17.0°C, la tête fermait son clapet (0% d'ouverture) alors que la chambre n'avait pas fini de chauffer.  
-Sans débit d'eau, l'échangeur de la chaudière surchauffait en 90 secondes et coupait net son brûleur (court-cycle destructeur).
+La sonde interne d'une tête thermostatique lit $+2$ à $+4^\circ\text{C}$ au-dessus de la pièce près du corps chaud (ex. $20.4^\circ\text{C}$ pour $18.2^\circ\text{C}$ réel). Pilotée sur sa propre sonde, la vanne fermait le clapet avant que la chambre ne soit chaude, provoquant la surchauffe de l'échangeur.
 
-### La Solution Déployée (Débridage & Garde-Fou Hydraulique) :
-- **Tant que la chambre demande du chauffage (`bedroom_needs_heat = true`) :**  
-  Home Assistant transmet à la vanne :  
-  $$\text{Consigne Vanne} = \text{Cible Chambre} + 2.0^\circ\text{C}$$  
-  *(Exemple : vanne forcée à 19.0°C pour une consigne chambre à 17.0°C).*  
-  *Résultat :* Le clapet reste grand ouvert (100%), le débit est maximal, la chaudière évacue ses calories dans la pièce sans surchauffer.
-- **Dès que la sonde murale atteint la consigne (`bedroom_needs_heat = false`) :**  
-  * Cas nominal : La consigne de la vanne repasse à la valeur normale (`bedroom_target`, ex. 16.0°C).
-  * **Garde-fou hydraulique (Puits thermique) :** Dès que la chaudière tourne en journée (08h00 - 21h30) pour chauffer le salon, la vanne de la chambre est positionnée préventivement à **19.0°C** (et forcée à **19.5°C** en cas de court-cycle détecté, tant que la sonde murale est $< 18.5^\circ\text{C}$). Cela garantit le débit minimum ($> 4{,}5\text{ kW}$ minimum chaudière), augmentant le volume de circulation et coupant net tout risque de court-cycle, tout en préchauffant la chambre avant la nuit. À **21h30**, la coupure du salon et l'extinction du puits thermique sont **strictement synchronisées**, sanctuarisant la nuit sans allumage parasite de la chaudière pour la chambre seule.
+### La Solution Déployée (Actionneur Pur + Puits Thermique Ciblé + Sécurité Piles) :
+- **Actionneur pur sur `sensor.thermo_1_temperature` :**
+  - Dès qu'une chauffe ou un puits thermique est requis : vanne forcée à **`25.0°C`** (ouverture franche 100 %).
+  - Dès que la demande cesse : vanne fermée à **`max(cible - 2.0°C, 12.0°C)`** (ex. `14.0°C` en éco `16.0°C`).
+- **Puits thermique modéré (`puits_normal`) & urgence (`puits_urgence`) :**
+  - *En journée (`08h00 – 21h30`), quand le salon chauffe (`salon_needs_heat`) :* la chambre sert de léger tampon uniquement jusqu'à **`cible + 1.0°C`** (fermeture à **`+1.4°C`** soit `17.4°C`, sans battement ni surchauffe inutile des combles jusqu'à `18.6°C`).
+  - *En urgence anti-court-cycle (`starts_last_hour >= 5` ou statut 🔴) :* `puits_urgence` ouvre la vanne jusqu'à **`18.5°C`** le temps d'absorber la puissance excédentaire.
+  - À **`21h30`**, la coupure du salon et l'extinction des puits thermiques sont strictement synchronisées.
+- **Surveillance tension piles & verrou anti-gaspillage :**
+  - Alerte basée sur la tension **`sensor.thermostat1_voltage < 2350 mV`** (adaptée aux accus NiMH `1.2V`), perte de calibration (`thermostat1_calibrated == 'off'`) ou alarme clapet (`thermostat1_valve_alarm == 'on'`).
+  - **Sécurité radiateur bloqué (`securite_detection_radiateur_chambre_bloque`) :** si `binary_sensor.vanne_chambre_anomalie_debit` reste actif **45 min** (vanne commandée à `>= 24°C` mais corps `< 19.2°C` et chambre `< cible - 0.5°C`), `input_boolean.securite_vanne_chambre_bloquee` verrouille la demande chambre pour éviter de chauffer le RDC en boucle, avec **réarmement automatique** dès que le corps chauffe (`> 19.9°C`), que la chambre remonte (`> 16.5°C`) ou que les piles sont remplacées (`battery > 30 %`).
 
 ---
 
@@ -219,23 +222,23 @@ Sans débit d'eau, l'échangeur de la chaudière surchauffait en 90 secondes et 
 - **Réserve disponible :** 200 Litres d'eau chaude stockée à 50°C fournissent environ **280 à 300 Litres d'eau mitigée à 38°C** (soit 5 à 6 douches consécutives sans aucun besoin de réchauffage en direct).
 - **Inertie du stockage :** L'isolation thermique performante (pertes statiques réduites $q_{BS} \approx 1.2\text{ à } 1.4\text{ kWh/24h}$ à 50°C) permet de conserver l'eau chaude pendant plus de 24h sans déperdition critique.
 
-### B. Programmation Horaire ViCare (19h00 – 23h00)
-- **Plage de réchauffage unique :** **19h00 à 23h00** tous les jours (programmée dans l'application ViCare).
-- **Synergie avec les 200 Litres :** Grâce à cette grande réserve, **une unique montée en température en soirée** suffit amplement pour couvrir l'ensemble des besoins : douches du soir, douches du lendemain matin et tirages de la journée.
-- **Reste de la journée & Nuit (23h00 – 19h00) :** Réchauffage coupé. Cela évite 4 à 5 allumages intempestifs de maintien pendant les heures creuses ou quand la maison est vide.
-- **Cycle brûleur sain :** Réchauffer 200L d'eau prend environ 25 à 35 minutes de fonctionnement continu à puissance nominale, garantissant un cycle long et propre pour la chaudière sans court-cycle.
+### B. Programmation Horaire Pilotée (`19h00 – 22h00`) & Rattrapage `06h00` Conditionnel
+- **Plage de réchauffage unique :** **19h00 à 22h00** tous les jours (`automation.ecs_activation_plage_soir_19h` -> `50°C`, coupure à `10°C` à `22h00` via `automation.ecs_extinction_plage_nuit_jour_23h`).
+- **Synergie avec les 200 Litres (douches en soirée) :** Une unique chauffe le soir (`~0,65 h` quand pas de rattrapage) suffit pour les douches du soir et les tirages du lendemain matin/journée.
+- **Rattrapage matinal à 06h00 strictement filtré :** `automation.ecs_rattrapage_matinal_de_secours` ne chauffe à `06h00` (`45 min`) **que** si `input_boolean.ecs_rattrapage_matinal_requis` est à `on` (flag posé si la chauffe du soir `19h00` a été sautée ou en retour d'absence), évitant toute relance matinale inutile quand la réserve est déjà chaude.
+- **Reste de la journée & Nuit (`22h00 – 19h00`) :** Réchauffage coupé (`10°C`), supprimant les maintiens nocturnes parasites.
 
 ### C. Consignes de Température
 - **Consigne permanente de base :** **50°C** (`number.vitrocrossal_300_cu3a_dhw_temperature` et `water_heater.vitrocrossal_300_cu3a_domestic_hot_water`).
   - *Avantage :* Réduit les déperditions statiques du ballon de 15% à 20% par rapport à une ancienne consigne à 55°C, tout en délivrant une eau très confortable pour les usages quotidiens (eau mitoyenne à 38-40°C).
 - **Boost manuel 1 heure :**  
   Les scripts `hot_water_boost_1h` et `boost_eau_chaude_2_douches` permettent de forcer ponctuellement le ballon à **50°C** pendant 1 heure (en cas de besoin exceptionnel en journée hors de la plage habituelle).  
-  - **Verrouillage anti-doublon (19h00 – 23h00) :** Pendant la plage programmée du soir, le boost est automatiquement **désactivé** (bouton non cliquable avec mention *"En cours (19h-23h)"* et script bloqué) pour éviter tout conflit ou doublon.  
-  - À la fin de la minuterie, la consigne est automatiquement rétablie à sa valeur nominale (ou 10°C si absence prolongée active).
+  - **Verrouillage anti-doublon (19h00 – 22h00) :** Pendant la plage programmée du soir, le boost est automatiquement **désactivé** pour éviter tout conflit ou doublon.  
+  - À la fin de la minuterie, la consigne est automatiquement rétablie à sa valeur nominale (ou 10°C si absence prolongée active ou hors plage `19h00–22h00`).
 
 ### D. Cycle Anti-Légionelle Hebdomadaire Automatisé
 - **Automatisation :** [`automation.cycle_anti_legionelle_hebdomadaire_ecs`](file:///root/config/packages/heating_manager_bedroom.yaml#L418-L450).
-- **Déclenchement :** Chaque **dimanche à 19h00** (au démarrage exact de la plage ViCare 19h-23h).
+- **Déclenchement :** Chaque **dimanche à 19h00** (au démarrage exact de la plage ECS 19h-22h).
 - **Action :** Consigne portée à **60°C** pendant 1h30 (jusqu'à 20h30).
 - **Désinfection :** Sur un grand volume de 200 Litres, une montée hebdomadaire à 60°C garantit l'élimination totale de tout germe ou bactérie dans l'ensemble de la cuve et du circuit.
 - **Retour normal :** À 20h30, la consigne revient automatiquement à **50°C** avec notification sur smartphone.
@@ -248,7 +251,7 @@ Sans débit d'eau, l'échangeur de la chaudière surchauffait en 90 secondes et 
 ### F. Économie ECS lors des Week-ends d'Absence
 - **Automatisations :** [`automation.ecs_activation_plage_soir_19h`](file:///root/config/packages/heating_manager_bedroom.yaml) et [`automation.ecs_retablissement_au_retour_domicile`](file:///root/config/packages/heating_manager_bedroom.yaml).
 - **Principe :** Les vendredis, samedis et dimanches soirs à 19h00, si la maison est vide depuis plus de 4 heures (`zone.home == 0`) et qu'aucun retour n'est prévu ce soir, la chauffe du ballon est automatiquement **sautée** (`input_boolean.ecs_coupure_weekend_absent` actif) pour économiser 9 à 15 kWh de gaz par week-end.
-- **Rétablissement automatique :** Dès que Loïc ou Emma rentrent à la maison (`zone.home > 0`) entre 19h00 et 23h00, la consigne remonte immédiatement à 50°C pour assurer l'eau chaude du retour.
+- **Rétablissement automatique :** Dès que Loïc ou Emma rentrent à la maison (`zone.home > 0`) entre 19h00 et 22h00, la consigne remonte immédiatement à 50°C pour assurer l'eau chaude du retour (sinon `input_boolean.ecs_rattrapage_matinal_requis` planifie le rattrapage de 06h00).
 
 ---
 
@@ -290,20 +293,20 @@ Définie dans [`packages/gaz_performance.yaml`](file:///root/config/packages/gaz
    - Plancher à $4{,}5\text{ kW}$ pour $mod = 18\text{ \%}$, plafond à $23{,}6\text{ kW}$ pour $mod = 100\text{ \%}$.
    - Bloc `availability:` strict : passage en `unavailable` en cas d'indisponibilité de l'API ViCare pour éviter toute injection de puissance fantôme.
 
-2. **Modélisation journalière calibrée (Régression empirique Gazpar 14 jours) :**
-   - Relevés certifiés GRDF Gazpar : $1\,123\text{ kWh PCS}$ sur 14 jours (moyenne : $80{,}2\text{ kWh/j}$).
-   - **Chauffage effectif :** **$8{,}0\text{ kW PCS}$** par heure de brûleur (intègre la modulation moyenne et les pics d'allumage $\approx 32\text{ Wh/cycle}$).
-   - **Charge ECS (Ballon 200 L) :** **$23{,}6\text{ kW PCS}$** par heure de charge (pleine charge nominale à haute température).
-   - Formule journalière : $E = (T_{heat} \times 8{,}0) + (T_{ecs} \times 23{,}6)\text{ kWh}$ ($R^2 = 0{,}863$, MAE $2{,}5\text{ kWh/j}$).
+2. **Modélisation journalière calibrée sur GRDF (temps réel & J-1 à J-3) :**
+   - Calibrage vérifié des jours doux (`18–21/11`, `6–11 °C` ext., `61–91 kWh` GRDF) jusqu'au gel continu (`23–26/11`, `0,2–1,4 °C` ext., `134–156,5 kWh` GRDF, précision $\approx \pm 1\,\%$ à $2,4\,\%$ sur le `23–26/11`).
+   - **Croisière chauffage (`sensor.gaz_kwh_jour_effectif`) :** **$6{,}2\text{ kW PCS}$** par heure de chauffage + **$0{,}25\text{ kWh}$** par allumage brûleur (`starts`) + **$20{,}5\text{ kW PCS}$** par heure de charge ECS :
+     $$E_{\text{jour}} = (T_{\text{heat}} \times 6{,}2) + (\text{starts} \times 0{,}25) + (T_{\text{ecs}} \times 20{,}5)\text{ kWh}$$
+   - **Veille (`sensor.gaz_kwh_hier`) :** modélisation approximée à $7{,}2\text{ kW}$ chauffage + $20{,}5\text{ kW}$ ECS sur `temps_total_hier` / `temps_ecs_hier`.
 
 3. **Persistance locale du coefficient de conversion PCS ($kWh/m^3$) :**
    - Stocké dans [`input_number.gaz_converter_factor_kwh_m3`](file:///root/config/packages/gaz_performance.yaml) **sans valeur `initial:`**, garantissant la restauration native depuis `.storage/core.restore_state` à chaque redémarrage de Home Assistant.
    - Resynchronisé automatiquement à chaque mise à jour de `sensor.gazpar_card` et au démarrage de Home Assistant via [`automation.gazpar_memorisation_facteur_conversion_pcs`](file:///root/config/packages/gaz_performance.yaml).
 
-4. **Recalage temporel J-1 / J-2 et Capteur d'écart Gazpar :**
-   - GRDF publie les relevés quotidiens avec 24 à 48 h de décalage.
-   - [`sensor.gaz_kwh_avant_hier`](file:///root/config/packages/gaz_performance.yaml) fige `sensor.gaz_kwh_hier` chaque soir à **23:59:50** (trigger time pur, restauration native au boot).
-   - [`sensor.gaz_officiel_ecart_telemetrie`](file:///root/config/packages/gaz_performance.yaml) compare la valeur Gazpar reçue avec la journée exacte correspondante (J-1 ou J-2), et passe proprement en `unavailable` si le relevé GRDF a plus de 48 h de retard.
+4. **Recalage temporel J-1 / J-2 / J-3 et Capteur d'écart Gazpar :**
+   - GRDF publie les relevés quotidiens avec 24 à 72 h de décalage.
+   - [`sensor.gaz_kwh_j_3`](file:///root/config/packages/gaz_performance.yaml) capture `sensor.gaz_kwh_avant_hier` chaque soir à **23:59:45**, et [`sensor.gaz_kwh_avant_hier`](file:///root/config/packages/gaz_performance.yaml) capture `sensor.gaz_kwh_hier` à **23:59:50** (triggers time purs, restauration native au boot).
+   - [`sensor.gaz_officiel_ecart_telemetrie`](file:///root/config/packages/gaz_performance.yaml) compare la valeur Gazpar reçue avec la journée exacte correspondante (J-1, J-2 ou J-3), et passe proprement en `unavailable` au-delà de 72 h de retard.
 
 5. **Découpage géométrique dans l'audit hebdomadaire Hermes :**
    - Dans [`hermes-scripts/heating_weekly_analysis.py`](file:///root/config/hermes-scripts/heating_weekly_analysis.py), `burner_split()` soustrait géométriquement les plages de charge ECS `binary_sensor.vitrocrossal_300_cu3a_dhw_charging` de chaque segment brûleur, sans perturbation par la chaleur résiduelle post-ECS (> 55°C).
@@ -317,7 +320,8 @@ Définie dans [`packages/gaz_performance.yaml`](file:///root/config/packages/gaz
 
 | Composant | Fichier source | Rôle / Description |
 | :--- | :--- | :--- |
-| **Gestionnaire Chauffage & ECS** | [`packages/heating_manager_bedroom.yaml`](file:///root/config/packages/heating_manager_bedroom.yaml) | Cœur algorithmique : régulation, hystérésis, débridage TRV, aération, boosts ECS, cycle anti-légionelle. |
+| **Gestionnaire Chauffage & ECS** | [`packages/heating_manager_bedroom.yaml`](file:///root/config/packages/heating_manager_bedroom.yaml) | Cœur algorithmique : régulation, hystérésis `0.4°C`, actionneur TRV pur + sécurité blocage, absences `< 2h / 2–4h / >= 4h / forcée`, ECS `19h–22h` + anti-légionelle. |
+| **Auto-Tuning Loi d'Eau** | [`packages/heating_curve_autotuning.yaml`](file:///root/config/packages/heating_curve_autotuning.yaml) | Pilotage dynamique Shift (`+2` éco, `+3`/`+4` croisière météo-adaptative, `+4`/`+6` boost) et calibration pente grand froid à `20h30`. |
 | **Télémétrie & Alertes Chaudière** | [`packages/vitrocrossal_telemetry.yaml`](file:///root/config/packages/vitrocrossal_telemetry.yaml) | Calcul durée moyenne des cycles, allumages/h, efficacité condensation, alerte mobile. |
 | **Performance Gaz & Coûts** | [`packages/gaz_performance.yaml`](file:///root/config/packages/gaz_performance.yaml) | Estimation temps réel de la consommation gaz (kWh, m³, €) et intégration Gazpar GRDF. |
 | **Dashboard Énergie** | [`maison_energie_dashboard.yaml`](file:///root/config/maison_energie_dashboard.yaml) | Cartes de supervision en direct, métriques brûleur, statuts et contrôles rapides. |
