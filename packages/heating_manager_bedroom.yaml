@@ -1217,7 +1217,7 @@ automation:
         entity_id: binary_sensor.vanne_chambre_anomalie_debit
         to: "on"
         for:
-          minutes: 45
+          minutes: 60
     condition:
       - condition: state
         entity_id: input_boolean.securite_vanne_chambre_bloquee
@@ -1230,8 +1230,8 @@ automation:
         data:
           title: "🚨 Radiateur Chambre Bloqué (Gaz Économisé)"
           message: >-
-            Vanne chambre à {{ state_attr('climate.thermostat1', 'temperature') }}°C mais corps à {{ state_attr('climate.thermostat1', 'current_temperature') }}°C et chambre à {{ states('sensor.thermo_1_temperature') }}°C après 45 min de chauffe.
-            Appel chambre suspendu pour éviter de chauffer le RDC en boucle. Vérifiez les piles (NiMH) ou le pointeau !
+            Vanne chambre à {{ state_attr('climate.thermostat1', 'temperature') }}°C mais corps à {{ state_attr('climate.thermostat1', 'current_temperature') }}°C et chambre à {{ states('sensor.thermo_1_temperature') }}°C après 60 min de chauffe réelle.
+            Appel chambre suspendu (2h max) pour éviter de chauffer le RDC en boucle. Vérifiez les piles (NiMH) ou le pointeau !
 
   - alias: "Sécurité - Réarmement Radiateur Chambre"
     id: securite_rearmement_radiateur_chambre
@@ -1240,13 +1240,18 @@ automation:
       - platform: numeric_state
         entity_id: climate.thermostat1
         attribute: current_temperature
-        above: 19.9
+        above: 18.0
       - platform: numeric_state
         entity_id: sensor.thermo_1_temperature
         above: 16.5
       - platform: numeric_state
         entity_id: sensor.thermostat1_battery
         above: 30
+      - platform: state
+        entity_id: input_boolean.securite_vanne_chambre_bloquee
+        to: "on"
+        for:
+          hours: 2
     condition:
       - condition: state
         entity_id: input_boolean.securite_vanne_chambre_bloquee
@@ -1410,12 +1415,17 @@ template:
           {% set trv_set = state_attr('climate.thermostat1', 'temperature') | float(0) %}
           {% set trv_cur = state_attr('climate.thermostat1', 'current_temperature') | float(25) %}
           {% set chb_t = states('sensor.thermo_1_temperature') | float(25) %}
+          {% set chb_tgt = states('sensor.consigne_chauffage_chambre') | float(16) %}
           {% set heating_on = is_state('climate.vitrocrossal_300_cu3a_heating', 'heat') or is_state_attr('climate.vitrocrossal_300_cu3a_heating', 'active_vicare_mode', 'forcedNormal') %}
+          {% set not_dhw = is_state('binary_sensor.vitrocrossal_300_cu3a_dhw_charging', 'off') %}
+          {% set pump_on = is_state('binary_sensor.vitrocrossal_300_cu3a_circulation_pump', 'on') %}
           {% set boiler_t = states('sensor.vitrocrossal_300_cu3a_boiler_temperature') | float(0) %}
           {{
             heating_on
+            and not_dhw
+            and pump_on
             and (trv_set >= 24.0)
-            and (boiler_t >= 40.0)
-            and (chb_t < 15.8)
-            and (trv_cur < 18.0)
+            and (boiler_t >= 42.0)
+            and (chb_t < (chb_tgt - 0.5))
+            and (trv_cur < 17.5)
           }}
