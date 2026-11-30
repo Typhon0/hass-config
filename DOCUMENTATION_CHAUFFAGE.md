@@ -54,7 +54,7 @@ flowchart TD
 - **Chaudière :** Viessmann Vitrocrossal 300 CU3A avec brûleur hémisphérique Matrix (puissance modulante ~4,5 à 23,6 kW PCS, régulation Vitotronic 200).
 - **Codage antigel Vitotronic (`A3`) :** réglé physiquement à **`-4 °C`** (`A3:-4`, 30/11/2026) afin d'éviter le maintien en rotation du circulateur et les courts-cycles antigel en veille `dhw` entre `-4 °C` et `+1 °C` extérieurs.
 - **Préparateur ECS :** Viessmann Vitocell 100 vertical de **200 Litres** (cuve en acier émaillé Ceraprotect, isolation thermique intégrale en mousse rigide de polyuréthane, serpentin de chauffe interne plongeant jusqu'au fond).
-- **Circulateur Chauffage (circuit radiateurs) :** **Grundfos ALPHA3 32-40 180** (suivi via `binary_sensor.vitrocrossal_300_cu3a_circulation_pump`).
+- **Circulateur Chauffage (circuit radiateurs) :** **Grundfos ALPHA3 32-40 180** réglé sur **`AUTOADAPT`** (suivi via `binary_sensor.vitrocrossal_300_cu3a_circulation_pump`).
 - **Circulateur Charge Ballon ECS :** **Grundfos ALPHA2 32-60 180** réglé sur **`AUTOADAPT`** (suivi via `binary_sensor.vitrocrossal_300_cu3a_dhw_pump`, à ne pas confondre avec le relais à vide `dhw_circulation_pump`).
 - **Clapet anti-retour / anti-thermosiphon :** commandé le 30/11/2026 (en attente de pose) pour bloquer la circulation parasite par thermosiphon lorsque le circulateur est coupé.
 - **Mode ViCare de veille :** `dhw` (Eau Chaude Sanitaire seule). Quand aucune pièce ne demande de chauffage, la chaudière bascule en `dhw` : le circulateur de chauffage s'arrête, évitant les pertes d'énergie électrique et la déperdition thermique dans les tuyaux.
