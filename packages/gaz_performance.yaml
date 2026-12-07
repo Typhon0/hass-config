@@ -256,9 +256,10 @@ template:
           {% set total_h = states('sensor.vitrocrossal_bruleur_temps_total_hier') | float(0) %}
           {% set dhw_h = states('sensor.vitrocrossal_bruleur_temps_ecs_hier') | float(0) %}
           {% set heat_h = [0, (total_h - dhw_h)] | max %}
-          {{ ((heat_h * 7.2) + (dhw_h * 20.5)) | round(1) }}
+          {% set starts = states('sensor.vitrocrossal_allumages_hier') | int(0) %}
+          {{ ((heat_h * 6.2) + (starts * 0.25) + (dhw_h * 20.5)) | round(1) }}
         attributes:
-          source: "Télémétrie mesurée Vitrocrossal (24h veille calibrée 7.2/20.5 kW PCS)"
+          source: "Télémétrie mesurée Vitrocrossal (6.2 kW Chauffage + 0.25 kWh/start + 20.5 kW ECS)"
           heures_bruleur_total: "{{ states('sensor.vitrocrossal_bruleur_temps_total_hier') }}"
           heures_bruleur_chauffage: >
             {{ ([0, ((states('sensor.vitrocrossal_bruleur_temps_total_hier') | float(0)) - (states('sensor.vitrocrossal_bruleur_temps_ecs_hier') | float(0)))] | max) | round(2) }}
@@ -463,24 +464,58 @@ template:
           {{ (projected_kwh * price) | round(2) }}
 
       ##########################################################################
-      # CAPTEURS CALCULÉS - Économies
+      # CAPTEURS CALCULÉS - Économies Dynamiques selon Météo (DJU)
+      # Référence pré-optimisation calibrée GRDF : 15 + 7.25 * DJU kWh/j
+      # Objectif cible optimisé (-15%) : 12 + 6.20 * DJU kWh/j
       ##########################################################################
+
+      - name: "Gaz référence jour kWh"
+        unique_id: gaz_reference_daily_kwh_sensor
+        icon: mdi:fire
+        unit_of_measurement: "kWh/j"
+        state: >
+          {% set dju = states('sensor.gaz_dju_jour') | float(12) %}
+          {{ (15.0 + (7.25 * dju)) | round(1) }}
+        attributes:
+          modele: "Dynamique météo (15.0 + 7.25 × DJU)"
+          objectif_optimise_kwh: >
+            {% set dju = states('sensor.gaz_dju_jour') | float(12) %}
+            {{ (12.0 + (6.20 * dju)) | round(1) }}
+
+      - name: "Gaz objectif jour kWh"
+        unique_id: gaz_target_daily_kwh_sensor
+        icon: mdi:target
+        unit_of_measurement: "kWh/j"
+        state: >
+          {% set dju = states('sensor.gaz_dju_jour') | float(12) %}
+          {{ (12.0 + (6.20 * dju)) | round(1) }}
+        attributes:
+          modele: "Dynamique météo (12.0 + 6.20 × DJU)"
 
       - name: "Gaz économie jour kWh"
         unique_id: gaz_daily_saving_kwh
         icon: mdi:leaf
         unit_of_measurement: "kWh"
         state: >
-          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(85) %}
+          {% set ref_full = states('sensor.gaz_reference_jour_kwh') | float(85) %}
+          {% set frac = [0.05, ((now().hour + (now().minute / 60.0)) / 24.0)] | max %}
+          {% set ref = ref_full * frac %}
           {% set today = states('sensor.gaz_kwh_jour_effectif') | float(0) %}
           {{ (ref - today) | round(1) }}
+        attributes:
+          reference_prorata_kwh: >
+            {% set ref_full = states('sensor.gaz_reference_jour_kwh') | float(85) %}
+            {% set frac = [0.05, ((now().hour + (now().minute / 60.0)) / 24.0)] | max %}
+            {{ (ref_full * frac) | round(1) }}
 
       - name: "Gaz économie jour pourcentage"
         unique_id: gaz_daily_saving_percent
         icon: mdi:percent
         unit_of_measurement: "%"
         state: >
-          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(85) %}
+          {% set ref_full = states('sensor.gaz_reference_jour_kwh') | float(85) %}
+          {% set frac = [0.05, ((now().hour + (now().minute / 60.0)) / 24.0)] | max %}
+          {% set ref = ref_full * frac %}
           {% set today = states('sensor.gaz_kwh_jour_effectif') | float(0) %}
           {% if ref > 0 %}
             {{ (((ref - today) / ref) * 100) | round(1) }}
@@ -493,16 +528,23 @@ template:
         icon: mdi:target
         unit_of_measurement: "kWh"
         state: >
-          {% set target = states('input_number.gaz_target_daily_kwh') | float(65) %}
+          {% set target_full = states('sensor.gaz_objectif_jour_kwh') | float(65) %}
+          {% set frac = [0.05, ((now().hour + (now().minute / 60.0)) / 24.0)] | max %}
+          {% set target = target_full * frac %}
           {% set today = states('sensor.gaz_kwh_jour_effectif') | float(0) %}
           {{ (today - target) | round(1) }}
+        attributes:
+          objectif_prorata_kwh: >
+            {% set target_full = states('sensor.gaz_objectif_jour_kwh') | float(65) %}
+            {% set frac = [0.05, ((now().hour + (now().minute / 60.0)) / 24.0)] | max %}
+            {{ (target_full * frac) | round(1) }}
 
       - name: "Gaz économie cumulée mois kWh"
         unique_id: gaz_monthly_cumulative_saving_kwh
         icon: mdi:leaf-circle
         unit_of_measurement: "kWh"
         state: >
-          {% set ref = states('input_number.gaz_reference_daily_kwh') | float(85) %}
+          {% set ref = states('sensor.gaz_reference_jour_kwh') | float(85) %}
           {% set month = states('sensor.gaz_kwh_mois') | float(0) %}
           {% set day = now().day | float(1) %}
           {% set ref_total = ref * day %}
@@ -530,15 +572,8 @@ template:
             0
           {% endif %}
 
-      - name: "Gaz référence jour kWh"
-        unique_id: gaz_reference_daily_kwh_sensor
-        icon: mdi:fire
-        unit_of_measurement: "kWh/j"
-        state: >
-          {{ states('input_number.gaz_reference_daily_kwh') | float(85) }}
-
       ##########################################################################
-      # STATUT - Indicateur texte de performance
+      # STATUT - Indicateur texte de performance (dynamique météo + prorata heure)
       ##########################################################################
 
       - name: "Gaz statut économie"
@@ -547,13 +582,13 @@ template:
         state: >
           {% set saving = states('sensor.gaz_economie_jour_pourcentage') | float(0) %}
           {% set delta = states('sensor.gaz_ecart_objectif_jour') | float(0) %}
-          {% if saving >= 20 %}
+          {% if saving >= 18 %}
             🟢 Très bon
-          {% elif saving >= 10 %}
+          {% elif saving >= 8 or delta <= 0 %}
             🟢 Bon
           {% elif saving >= 0 %}
             🟡 Léger gain
-          {% elif delta <= 5 %}
+          {% elif delta <= 8 %}
             🟡 Correct
           {% else %}
             🔴 Trop haut
@@ -604,7 +639,7 @@ template:
           {% set heat_h = [0, (total_h - dhw_h)] | max %}
           {% set starts = states('sensor.vitrocrossal_allumages_jour') | int(0) %}
           {% set e_dhw = dhw_h * 20.5 %}
-          {% set e_heat = (heat_h * 7.5) + (starts * 0.22) %}
+          {% set e_heat = (heat_h * 6.2) + (starts * 0.25) %}
           {% set e_total = e_dhw + e_heat %}
           {% if e_total > 0 %}
             {{ ((e_dhw / e_total) * 100) | round(1) }}
