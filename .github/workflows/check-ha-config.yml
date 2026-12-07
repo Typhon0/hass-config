@@ -14,21 +14,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11"]
+        python-version: ["3.14"]
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v3
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
       run: |
+        sudo apt-get update
         sudo apt-get install -y libudev-dev
         python -m pip install --upgrade pip
         python -m pip install homeassistant
-    - name: Rename redacted secret yaml
-      run: mv secrets_redacted.yaml secrets.yaml
+    - name: Install required custom components
+      run: |
+        mkdir -p custom_components
+        git clone --depth 1 https://github.com/BeryJu/hass-auth-header.git /tmp/hass-auth-header
+        cp -r /tmp/hass-auth-header/custom_components/auth_header custom_components/auth_header
+    - name: Setup config directory and redacted secrets
+      run: |
+        mv secrets_redacted.yaml secrets.yaml
+        sudo ln -s "$PWD" /config
     - name: Check home assistant config
       run: |
         hass -c . --script check_config
