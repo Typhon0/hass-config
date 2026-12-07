@@ -111,6 +111,10 @@ views:
             entities:
               - entity: sensor.gaz_kwh_jour_effectif
                 name: Énergie estimée aujourd'hui (brûleur live)
+              - entity: sensor.gaz_objectif_jour_kwh
+                name: Objectif optimisé du jour (-15 %)
+              - entity: sensor.gaz_ecart_objectif_jour
+                name: Écart vs objectif (prorata heure)
               - entity: sensor.gaz_m3_jour_effectif
                 name: Volume de gaz estimé
               - entity: sensor.gaz_cout_jour
@@ -126,6 +130,8 @@ views:
                 name: Date officielle certifiée
               - entity: sensor.gaz_officiel_dernier_jour_cout
                 name: Coût officiel certifié
+              - entity: sensor.gaz_officiel_ecart_telemetrie
+                name: Précision modèle vs GRDF
               - type: divider
               - entity: sensor.gaz_dju_jour
                 name: DJU (Degrés-Jours Froid)
@@ -150,6 +156,10 @@ views:
                 name: Coût Eau Chaude estimé
               - entity: sensor.gaz_part_ecs_pourcentage
                 name: Ratio Eau Chaude Sanitaire
+              - entity: sensor.vitrocrossal_bruleur_temps_ecs_jour
+                name: Durée chauffe ECS aujourd'hui
+              - entity: sensor.gaz_statut_ecs
+                name: Statut ECS (dérive / thermosiphon)
 
       ##########################################################################
       # COLONNE 2 : ANALYSES & GRAPHIQUES
@@ -223,9 +233,34 @@ views:
                   duration: 1d
               - entity: sensor.gaz_reference_jour_kwh
                 type: line
-                name: Objectif Référence (kWh)
+                name: Référence avant opti (kWh)
                 color: "#9e9e9e"
                 stroke_width: 2
+              - entity: sensor.gaz_objectif_jour_kwh
+                type: line
+                name: Objectif -15 % (kWh)
+                color: "#4caf50"
+                stroke_width: 2
+
+          # Intensité Énergétique 14 Jours (kWh / DJU)
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Intensité Énergétique (kWh / DJU - 14 Jours)
+              show_states: true
+              colorize_states: true
+            graph_span: 14d
+            span:
+              end: day
+            series:
+              - entity: sensor.gaz_intensite_energetique
+                type: line
+                name: Intensité (kWh/DJU)
+                color: "#43a047"
+                stroke_width: 3
+                group_by:
+                  func: avg
+                  duration: 1d
 
           # DJU & Météo (Pleine Largeur)
           - type: custom:apexcharts-card
@@ -371,6 +406,28 @@ views:
       ##########################################################################
       - type: vertical-stack
         cards:
+          # Bandeau Santé Globale
+          - type: custom:mushroom-entity-card
+            entity: sensor.chauffage_sante_globale
+            name: Santé Globale Système
+            icon: mdi:heart-pulse
+            icon_color: green
+            layout: horizontal
+
+          # Déverrouillage d'urgence si sécurité vanne chambre enclenchée
+          - type: conditional
+            conditions:
+              - entity: input_boolean.securite_vanne_chambre_bloquee
+                state: "on"
+            card:
+              type: custom:mushroom-entity-card
+              entity: input_boolean.securite_vanne_chambre_bloquee
+              name: Sécurité Vanne Chambre Active (Cliquer pour réarmer)
+              icon: mdi:radiator-disabled
+              icon_color: red
+              tap_action:
+                action: toggle
+
           # Contrôle Rapide : Mode Absence Prolongée
           - type: custom:mushroom-template-card
             primary: >-
@@ -508,6 +565,35 @@ views:
                   yellow: 55
                   red: 78
 
+          # Pièces, Consignes & Vanne Chambre (TRV)
+          - type: entities
+            title: Pièces, Consignes & Vanne Chambre
+            show_header_toggle: false
+            entities:
+              - entity: sensor.thermo_2_temperature
+                name: Salon (Température réelle)
+              - entity: sensor.consigne_chauffage_salon
+                name: Salon (Consigne active)
+              - type: divider
+              - entity: sensor.thermo_1_temperature
+                name: Chambre (Température réelle)
+              - entity: sensor.consigne_chauffage_chambre
+                name: Chambre (Consigne active)
+              - entity: sensor.thermo_1_battery
+                name: Pile sonde murale Chambre
+              - type: divider
+              - type: simple-entity
+                entity: climate.thermostat1
+                name: Vanne Chambre (25°C ouvert / 14°C fermé)
+              - entity: sensor.thermostat1_voltage
+                name: Tension piles vanne (NiMH < 2350 mV)
+              - entity: binary_sensor.thermostat1_valve_alarm
+                name: Alarme clapet/moteur TRV
+              - entity: binary_sensor.vanne_chambre_anomalie_debit
+                name: Anomalie débit radiateur Chambre
+              - entity: input_boolean.securite_vanne_chambre_bloquee
+                name: Verrou sécurité anti-gaspillage
+
       ##########################################################################
       # COLONNE 2 : REGULATION & COURBES
       ##########################################################################
@@ -522,12 +608,20 @@ views:
                 name: Ballon ECS
               - entity: binary_sensor.vitrocrossal_300_cu3a_dhw_charging
                 name: Charge ECS active
+              - entity: binary_sensor.vitrocrossal_300_cu3a_dhw_pump
+                name: Circulateur ECS (ALPHA2 Vitesse III)
               - entity: binary_sensor.vitrocrossal_300_cu3a_circulation_pump
-                name: Circulateur Chauffage
+                name: Circulateur Chauffage (ALPHA3 AUTOADAPT)
+              - entity: binary_sensor.buanderie_vitrocrossal_300_cu3a_internal_pump
+                name: Pompe interne chaudière
+              - entity: binary_sensor.vitrocrossal_300_cu3a_frost_protection
+                name: Antigel chaudière (Codage A3 = -4 °C)
               - entity: binary_sensor.vitrocrossal_300_cu3a_burner
                 name: Flamme Brûleur
               - entity: sensor.vitrocrossal_bruleur_temps_ecs_jour
                 name: Durée de chauffe ECS du jour
+              - entity: sensor.gaz_statut_ecs
+                name: Statut ECS (dérive / thermosiphon)
 
           # Sérénité Chauffage - Auto-Tuning Zéro-Intervention
           - type: custom:mushroom-template-card
@@ -588,32 +682,37 @@ views:
             layout: horizontal
 
           - type: markdown
-            title: Aide-mémoire Réglage Loi d'Eau ViCare
+            title: Aide-mémoire Régulation Autonome
             content: >
               **Zone météo en direct :** {{ state_attr('sensor.vitrocrossal_conseil_loi_d_eau', 'zone_climatique') }} (Sonde ext. {{ states('sensor.vitrocrossal_300_cu3a_outside_temperature') }}°C)
 
-              - **Si froid en demi-saison (+5°C à +12°C) :** Conserver pente 1.1, monter le **parallèle à +1**.
-              - **Si froid par grand froid (< 0°C) :** Conserver parallèle 0, monter la **pente à 1.2**.
-              - **Si trop chaud par grand froid :** Baisser la **pente à 1.0**.
+              - **Croisière Shift météo-adaptative :** `+3` si $T_{\text{ext}} \le -4^\circ\text{C}$, `+4` entre `-4°C` et `+16°C` (bloquée la nuit et si $\ge 3$ allumages/h), `+2` en absence ou $> 16^\circ\text{C}$.
+              - **Relance Boost :** `+4` sous `0°C`, `+6` en demi-saison ($> 3^\circ\text{C}$). **Pente :** auto-calibrée à `20h30` (`1.10` à `1.30`) uniquement sous `3.5°C`.
+              - **ECS & Antigel :** plage unique `19h–22h` (`ALPHA2` Vitesse `III`), antigel `A3 = -4°C`.
 
-          # Réglages Loi d'Eau ViCare (Pleine Largeur)
+          # Réglages Loi d'Eau ViCare (Lecture seule — pilotés par Auto-Tuning)
           - type: entities
-            title: Réglages Courbe de Chauffe (ViCare)
+            title: Courbe de Chauffe ViCare (Lecture Seule)
             show_header_toggle: false
             entities:
               - entity: sensor.vitrocrossal_depart_recommande_loi_d_eau
                 name: Départ d'eau recommandé (temps réel)
               - entity: sensor.vitrocrossal_300_cu3a_outside_temperature
                 name: Température extérieure détectée
-              - entity: number.vitrocrossal_300_cu3a_heating_curve_slope
-                name: Pente courbe (Loi d'eau)
-              - entity: number.vitrocrossal_300_cu3a_heating_curve_shift
-                name: Parallèle courbe (°C)
-              - entity: number.vitrocrossal_300_cu3a_normal_temperature
-                name: Consigne Confort (°C)
-              - entity: number.vitrocrossal_300_cu3a_reduced_temperature
-                name: Consigne Réduit (°C)
-              - entity: number.vitrocrossal_300_cu3a_dhw_temperature
+              - type: simple-entity
+                entity: number.vitrocrossal_300_cu3a_heating_curve_slope
+                name: Pente courbe (auto 1.1–1.3)
+              - type: simple-entity
+                entity: number.vitrocrossal_300_cu3a_heating_curve_shift
+                name: Parallèle courbe (auto +2 à +6)
+              - type: simple-entity
+                entity: number.vitrocrossal_300_cu3a_normal_temperature
+                name: Consigne Confort ViCare (°C)
+              - type: simple-entity
+                entity: number.vitrocrossal_300_cu3a_reduced_temperature
+                name: Consigne Réduit ViCare (°C)
+              - type: simple-entity
+                entity: number.vitrocrossal_300_cu3a_dhw_temperature
                 name: Consigne Ballon ECS (°C)
 
           # Graphique 24h Températures
@@ -638,6 +737,26 @@ views:
               - entity: sensor.vitrocrossal_300_cu3a_outside_temperature
                 name: Extérieur
                 color: "#4caf50"
+
+          # Graphique 24h Pièces vs Consignes
+          - type: custom:mini-graph-card
+            name: Pièces vs Consignes (24h)
+            hours_to_show: 24
+            points_per_hour: 4
+            line_width: 2
+            entities:
+              - entity: sensor.thermo_2_temperature
+                name: Salon
+                color: "#ff9800"
+              - entity: sensor.consigne_chauffage_salon
+                name: Cible Salon
+                color: "#ffc107"
+              - entity: sensor.thermo_1_temperature
+                name: Chambre
+                color: "#03a9f4"
+              - entity: sensor.consigne_chauffage_chambre
+                name: Cible Chambre
+                color: "#4fc3f7"
 
   ##############################################################################
   # VUE 3 - VÉHICULE ÉLECTRIQUE (TESLA & WALLBOX)

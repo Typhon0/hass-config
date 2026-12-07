@@ -78,6 +78,32 @@ automation:
         data:
           value: "{{ state_attr('sensor.gazpar_card', 'daily')[0]['converter_factor_kwh/m3'] | float(10.55) | round(2) }}"
 
+  - alias: "Gaz - Alerte Surconsommation ou Dérive ECS"
+    id: gaz_alerte_surconsommation_ou_derive_ecs
+    mode: single
+    trigger:
+      - platform: time
+        at: "22:15:00"
+    condition:
+      - condition: state
+        entity_id: input_boolean.chauffage_mode_absence_forcee
+        state: "off"
+      - condition: or
+        conditions:
+          - condition: numeric_state
+            entity_id: sensor.gaz_ratio_objectif_jour
+            above: 120
+          - condition: numeric_state
+            entity_id: sensor.vitrocrossal_bruleur_temps_ecs_jour
+            above: 1.4
+    action:
+      - action: notify.mobile_app_iphone_de_loic
+        data:
+          title: "⚠️ Bilan Gaz Soir : Surconsommation détectée"
+          message: >-
+            Conso du jour : {{ states('sensor.gaz_kwh_jour_effectif') }} kWh ({{ states('sensor.gaz_ratio_objectif_jour') }} % de l'objectif météo {{ states('sensor.gaz_objectif_jour_kwh') }} kWh, {{ states('sensor.gaz_dju_jour') }} DJU).
+            ECS : {{ (states('sensor.vitrocrossal_bruleur_temps_ecs_jour') | float(0) * 60) | round(0) }} min • Allumages : {{ states('sensor.vitrocrossal_allumages_jour') }}.
+
 ###############################################################################
 # COMPTEURS JOUR / MOIS / ANNÉE (RELEVÉ OFFICIEL GAZPAR GRDF)
 ###############################################################################
@@ -705,3 +731,16 @@ template:
           {% set kwh = states('sensor.gaz_kwh_chauffage_jour') | float(0) %}
           {% set price = states('input_number.gaz_price_kwh') | float(0.11) %}
           {{ (kwh * price) | round(2) }}
+
+      - name: "Gaz statut ECS"
+        unique_id: gaz_ecs_status
+        icon: mdi:water-boiler-auto
+        state: >
+          {% set dhw_h = states('sensor.vitrocrossal_bruleur_temps_ecs_jour') | float(0) %}
+          {% if dhw_h <= 0.90 %}
+            🟢 Optimal
+          {% elif dhw_h <= 1.35 %}
+            🟡 Chargé (douches)
+          {% else %}
+            🔴 Dérive ECS
+          {% endif %}

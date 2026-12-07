@@ -29,6 +29,15 @@ sensor:
     end: "{{ now() }}"
 
   - platform: history_stats
+    name: "Vitrocrossal Allumages Hier"
+    unique_id: vitrocrossal_burner_starts_yesterday_history
+    entity_id: binary_sensor.vitrocrossal_300_cu3a_burner
+    state: "on"
+    type: count
+    end: "{{ today_at('00:00') }}"
+    duration: "24:00:00"
+
+  - platform: history_stats
     name: "Vitrocrossal Bruleur Temps ECS Jour"
     unique_id: vitrocrossal_burner_time_dhw_daily
     entity_id: binary_sensor.vitrocrossal_300_cu3a_dhw_charging
@@ -206,6 +215,26 @@ template:
             {% else %}Grand froid (< -5°C)
             {% endif %}
           aide_memoire: "• Demi-saison (> 5°C) & froid : monter parallèle à +1\n• Grand froid (< 0°C) & froid : monter pente à 1.2\n• Trop chaud par grand froid : baisser pente à 1.0"
+
+      - name: "Chauffage Santé Globale"
+        unique_id: chauffage_sante_globale
+        icon: mdi:heart-pulse
+        state: >-
+          {% if is_state('input_boolean.securite_vanne_chambre_bloquee', 'on') %}
+            🔴 Vanne chambre verrouillée
+          {% elif (states('sensor.thermostat1_voltage') | int(3000)) < 2350 or (states('sensor.thermo_1_battery') | int(100)) < 20 %}
+            🟠 Piles sonde/vanne faibles
+          {% elif is_state('binary_sensor.thermostat1_valve_alarm', 'on') or is_state('binary_sensor.thermostat1_calibrated', 'off') %}
+            🟠 Défaut vanne chambre
+          {% elif (states('sensor.vitrocrossal_allumages_derniere_heure') | int(0)) >= 5 or is_state('sensor.vitrocrossal_statut_cycle', '🔴 Court-cycle détecté') %}
+            🔴 Courts-cycles détectés
+          {% elif (states('sensor.gaz_ratio_objectif_jour') | float(0)) > 115 %}
+            🟠 Surconsommation (> +15 % cible)
+          {% elif is_state('binary_sensor.vitrocrossal_300_cu3a_frost_protection', 'on') %}
+            🔵 Antigel A3 actif
+          {% else %}
+            🟢 Optimal
+          {% endif %}
 
 automation:
   - alias: "Vitrocrossal Alerte Court Cycle"
