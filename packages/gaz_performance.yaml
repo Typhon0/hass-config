@@ -539,6 +539,21 @@ template:
             {% set frac = [0.05, ((now().hour + (now().minute / 60.0)) / 24.0)] | max %}
             {{ (target_full * frac) | round(1) }}
 
+      - name: "Gaz ratio objectif jour"
+        unique_id: gaz_daily_target_ratio
+        icon: mdi:gauge
+        unit_of_measurement: "%"
+        state: >
+          {% set target_full = states('sensor.gaz_objectif_jour_kwh') | float(65) %}
+          {% set frac = [0.05, ((now().hour + (now().minute / 60.0)) / 24.0)] | max %}
+          {% set target = target_full * frac %}
+          {% set today = states('sensor.gaz_kwh_jour_effectif') | float(0) %}
+          {% if target > 0 %}
+            {{ [200, ((today / target) * 100)] | min | round(0) | int }}
+          {% else %}
+            0
+          {% endif %}
+
       - name: "Gaz économie cumulée mois kWh"
         unique_id: gaz_monthly_cumulative_saving_kwh
         icon: mdi:leaf-circle

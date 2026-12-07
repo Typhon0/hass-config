@@ -84,26 +84,26 @@ views:
           - type: horizontal-stack
             cards:
               - type: gauge
-                entity: sensor.gaz_kwh_jour_effectif
-                name: Conso Aujourd'hui
+                entity: sensor.gaz_ratio_objectif_jour
+                name: Conso vs Objectif Météo
                 min: 0
-                max: 120
+                max: 150
                 needle: true
                 severity:
                   green: 0
-                  yellow: 65
-                  red: 85
+                  yellow: 95
+                  red: 110
 
               - type: gauge
                 entity: sensor.gaz_projection_mois
                 name: Projection Mois
                 min: 0
-                max: 3000
+                max: 4500
                 needle: true
                 severity:
                   green: 0
-                  yellow: 1950
-                  red: 2550
+                  yellow: 3200
+                  red: 4000
           # Résumé du Jour (Pleine Largeur)
           - type: entities
             title: Résumé du Jour
@@ -348,10 +348,10 @@ views:
             entities:
               - entity: input_number.gaz_price_kwh
                 name: Prix du kWh de gaz (€)
-              - entity: input_number.gaz_reference_daily_kwh
-                name: Référence historique (kWh/j)
-              - entity: input_number.gaz_target_daily_kwh
-                name: Objectif cible (kWh/j)
+              - entity: sensor.gaz_reference_jour_kwh
+                name: Référence météo du jour (avant opti)
+              - entity: sensor.gaz_objectif_jour_kwh
+                name: Objectif météo du jour (-15 %)
               - entity: input_number.dju_base_temperature
                 name: Température de base DJU (°C)
 
