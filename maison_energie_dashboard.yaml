@@ -166,52 +166,56 @@ views:
       ##########################################################################
       - type: vertical-stack
         cards:
-          # Mini-graphs 48h
+          # Graphiques 48h (ApexCharts)
           - type: horizontal-stack
             cards:
-              - type: custom:mini-graph-card
-                name: Conso Gaz 48h
-                icon: mdi:fire
-                entities:
+              - type: custom:apexcharts-card
+                header:
+                  show: true
+                  title: Conso Gaz (48h)
+                  show_states: true
+                  colorize_states: true
+                graph_span: 48h
+                apex_config:
+                  chart:
+                    height: 170
+                  legend:
+                    show: false
+                series:
                   - entity: sensor.gaz_kwh_jour_effectif
-                    name: kWh/jour (live)
-                hours_to_show: 48
-                points_per_hour: 1
-                show:
-                  fill: true
-                  state: true
-                  name: true
-                  legend: false
-                  extrema: true
-                color_thresholds:
-                  - value: 0
-                    color: "#43a047"
-                  - value: 65
-                    color: "#fbc02d"
-                  - value: 85
-                    color: "#e53935"
+                    type: area
+                    name: kWh/jour
+                    color: "#ff9800"
+                    stroke_width: 2
+                    curve: smooth
+                    opacity: 0.25
+                    group_by:
+                      func: avg
+                      duration: 30m
 
-              - type: custom:mini-graph-card
-                name: Économie (%) 48h
-                icon: mdi:leaf
-                entities:
+              - type: custom:apexcharts-card
+                header:
+                  show: true
+                  title: Économie Météo (48h)
+                  show_states: true
+                  colorize_states: true
+                graph_span: 48h
+                apex_config:
+                  chart:
+                    height: 170
+                  legend:
+                    show: false
+                series:
                   - entity: sensor.gaz_economie_jour_pourcentage
-                    name: Économie %
-                hours_to_show: 48
-                points_per_hour: 1
-                show:
-                  fill: true
-                  state: true
-                  name: true
-                  legend: false
-                  extrema: true
-                color_thresholds:
-                  - value: 20
+                    type: area
+                    name: Économie (%)
                     color: "#43a047"
-                  - value: 10
-                    color: "#fbc02d"
-                  - value: 0
-                    color: "#e53935"
+                    stroke_width: 2
+                    curve: smooth
+                    opacity: 0.25
+                    group_by:
+                      func: avg
+                      duration: 30m
 
           # Historique 14 Jours (Pleine Largeur)
           - type: custom:apexcharts-card
@@ -236,11 +240,20 @@ views:
                 name: Référence avant opti (kWh)
                 color: "#9e9e9e"
                 stroke_width: 2
+                stroke_dash: 5
+                curve: smooth
+                group_by:
+                  func: max
+                  duration: 1d
               - entity: sensor.gaz_objectif_jour_kwh
                 type: line
                 name: Objectif -15 % (kWh)
                 color: "#4caf50"
                 stroke_width: 2
+                curve: smooth
+                group_by:
+                  func: max
+                  duration: 1d
 
           # Intensité Énergétique 14 Jours (kWh / DJU)
           - type: custom:apexcharts-card
@@ -254,10 +267,12 @@ views:
               end: day
             series:
               - entity: sensor.gaz_intensite_energetique
-                type: line
+                type: area
                 name: Intensité (kWh/DJU)
                 color: "#43a047"
                 stroke_width: 3
+                curve: smooth
+                opacity: 0.2
                 group_by:
                   func: avg
                   duration: 1d
@@ -715,48 +730,111 @@ views:
                 entity: number.vitrocrossal_300_cu3a_dhw_temperature
                 name: Consigne Ballon ECS (°C)
 
-          # Graphique 24h Températures
-          - type: custom:mini-graph-card
-            name: Températures Chaudière & Loi d'Eau (24h)
-            hours_to_show: 24
-            points_per_hour: 4
-            line_width: 3
-            entities:
+          # Graphique 24h Températures (ApexCharts)
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Températures Chaudière & Loi d'Eau (24h)
+              show_states: true
+              colorize_states: true
+            graph_span: 24h
+            yaxis:
+              - id: chaudiere
+                show: true
+              - id: ext
+                opposite: true
+                show: true
+            series:
               - entity: sensor.vitrocrossal_300_cu3a_supply_temperature
                 name: Départ Réel
                 color: "#ff5722"
+                yaxis_id: chaudiere
+                stroke_width: 2
+                curve: smooth
+                group_by:
+                  func: avg
+                  duration: 15m
               - entity: sensor.vitrocrossal_depart_recommande_loi_d_eau
-                name: Cible Recommandée (Loi d'eau)
+                name: Cible Loi d'Eau
                 color: "#ffb300"
+                yaxis_id: chaudiere
+                stroke_width: 2
+                stroke_dash: 4
+                curve: smooth
+                group_by:
+                  func: avg
+                  duration: 15m
               - entity: sensor.vitrocrossal_300_cu3a_boiler_temperature
                 name: Corps de chauffe
                 color: "#f44336"
+                yaxis_id: chaudiere
+                stroke_width: 2
+                curve: smooth
+                group_by:
+                  func: avg
+                  duration: 15m
               - entity: sensor.vitrocrossal_300_cu3a_dhw_storage_temperature
                 name: Ballon ECS
                 color: "#2196f3"
+                yaxis_id: chaudiere
+                stroke_width: 2
+                curve: smooth
+                group_by:
+                  func: avg
+                  duration: 15m
               - entity: sensor.vitrocrossal_300_cu3a_outside_temperature
                 name: Extérieur
                 color: "#4caf50"
+                yaxis_id: ext
+                stroke_width: 2
+                curve: smooth
+                group_by:
+                  func: avg
+                  duration: 15m
 
-          # Graphique 24h Pièces vs Consignes
-          - type: custom:mini-graph-card
-            name: Pièces vs Consignes (24h)
-            hours_to_show: 24
-            points_per_hour: 4
-            line_width: 2
-            entities:
+          # Graphique 24h Pièces vs Consignes (ApexCharts)
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Pièces vs Consignes (24h)
+              show_states: true
+              colorize_states: true
+            graph_span: 24h
+            series:
               - entity: sensor.thermo_2_temperature
                 name: Salon
                 color: "#ff9800"
+                stroke_width: 2
+                curve: smooth
+                group_by:
+                  func: avg
+                  duration: 15m
               - entity: sensor.consigne_chauffage_salon
                 name: Cible Salon
                 color: "#ffc107"
+                stroke_width: 2
+                stroke_dash: 4
+                curve: stepline
+                group_by:
+                  func: last
+                  duration: 15m
               - entity: sensor.thermo_1_temperature
                 name: Chambre
                 color: "#03a9f4"
+                stroke_width: 2
+                curve: smooth
+                group_by:
+                  func: avg
+                  duration: 15m
               - entity: sensor.consigne_chauffage_chambre
                 name: Cible Chambre
                 color: "#4fc3f7"
+                stroke_width: 2
+                stroke_dash: 4
+                curve: stepline
+                group_by:
+                  func: last
+                  duration: 15m
 
   ##############################################################################
   # VUE 3 - VÉHICULE ÉLECTRIQUE (TESLA & WALLBOX)
